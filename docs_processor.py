@@ -6,6 +6,7 @@ import logging
 from bs4 import BeautifulSoup
 from multiprocessing import Pool, cpu_count
 from functools import partial
+import re
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -23,6 +24,25 @@ class GodotDocsProcessor:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(exist_ok=True)
         self.chunks_file = self.output_dir / "processed_chunks.json"
+
+    def clean_text(self, text: str) -> str:
+        """
+        Clean up text by removing special characters and normalizing whitespace.
+        Args:
+            text: Text to clean
+        Returns:
+            Cleaned text
+        """
+        # Remove Unicode control characters and other special characters
+        text = re.sub(r'[\uf0c1\uf0b7]', '', text)
+        
+        # Normalize whitespace
+        text = re.sub(r'\s+', ' ', text)
+        
+        # Remove leading/trailing whitespace
+        text = text.strip()
+        
+        return text
 
     def process_html(self, html_file: Path) -> List[Dict[str, str]]:
         """
@@ -46,20 +66,20 @@ class GodotDocsProcessor:
                 if element.name in ["h1", "h2", "h3"]:
                     if current_chunk:
                         chunks.append({
-                            "heading": current_heading,
+                            "heading": self.clean_text(current_heading) if current_heading else "",
                             "content": "\n".join(current_chunk),
                             "source": str(html_file),
                             "type": "documentation"
                         })
                         current_chunk = []
-                    current_heading = element.get_text().strip()
+                    current_heading = element.get_text()
                 elif element.name in ["p", "pre", "code"]:
-                    text = element.get_text().strip()
+                    text = element.get_text()
                     if text:
                         current_chunk.append(text)
             if current_chunk:
                 chunks.append({
-                    "heading": current_heading,
+                    "heading": self.clean_text(current_heading) if current_heading else "",
                     "content": "\n".join(current_chunk),
                     "source": str(html_file),
                     "type": "documentation"
