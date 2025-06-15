@@ -39,7 +39,7 @@ class EmbeddingsGenerator:
         
         self.chunks_file = Path(chunks_file)
         self.output_dir = Path(output_dir)
-        self.embeddings_file = self.output_dir / "chunk_embeddings.npy"
+        self.embeddings_file = self.output_dir / "chunk_embeddings"
         self.metadata_file = self.output_dir / "chunk_metadata.json"
         self.max_chunk_length = max_chunk_length
         self.overlap_tokens = overlap_tokens
@@ -141,10 +141,11 @@ class EmbeddingsGenerator:
         # Process chunks and prepare texts
         for i, chunk in enumerate(tqdm(chunks, desc="Processing chunks")):
             text_chunks = self.prepare_text_for_embedding(chunk)
-
+            
             if not text_chunks:
                 logger.warning(f"Chunk {i} is empty")
                 continue
+                
             for text_chunk in text_chunks:
                 if self.tokenize_length_for_e5(text_chunk, prefix=False) > self.target_chunk_length:
                     logger.warning(f"Chunk exceeds max length: {self.tokenize_length_for_e5(text_chunk, prefix=False)} tokens.")
@@ -204,7 +205,8 @@ class EmbeddingsGenerator:
                 'model_name': self.model_name,
                 'max_chunk_length': self.max_chunk_length,
                 'target_chunk_length': self.target_chunk_length,
-                'overlap_tokens': self.overlap_tokens
+                'overlap_tokens': self.overlap_tokens,
+                'chunk_mapping': chunk_mapping  # Add the mapping between embeddings and original chunks
             }
         )
         logger.info(f"Saved embeddings to {self.embeddings_file}")
@@ -216,11 +218,11 @@ class EmbeddingsGenerator:
             text_chunk_indices = [j for j, orig_idx in enumerate(chunk_mapping) if orig_idx == i]
             metadata.append({
                 'heading': chunk.get('heading', ''),
+                'content': chunk.get('content', ''),  # Add the content field
                 'source': chunk.get('source', ''),
                 'type': chunk.get('type', ''),
                 'text_chunk_indices': text_chunk_indices  # Store which embeddings correspond to this chunk
             })
-
         
         with open(self.metadata_file, 'w', encoding='utf-8') as f:
             json.dump(metadata, f, indent=2)
@@ -229,6 +231,7 @@ class EmbeddingsGenerator:
         # Log some statistics
         logger.info(f"Embedding dimension: {embeddings_array.shape[1]}")
         logger.info(f"Total embeddings generated: {len(embeddings_array)}")
+        logger.info(f"Original chunks: {len(chunks)}")
         logger.info(f"Average chunks per original chunk: {len(embeddings_array) / len(chunks):.2f}")
 
 if __name__ == "__main__":

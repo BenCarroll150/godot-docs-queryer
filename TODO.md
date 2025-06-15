@@ -17,21 +17,21 @@
   - [x] Source references
 
 ## 3. Retrieval System
-- [ ] Implement semantic search functionality
-  - [ ] Create query embedding generation
-  - [ ] Implement similarity search
-  - [ ] Add result ranking
-- [ ] Create query preprocessing
-  - [ ] Add query cleaning
+- [x] Implement semantic search functionality
+  - [x] Create query embedding generation
+  - [x] Implement similarity search
+  - [x] Add result ranking
+- [x] Create query preprocessing
+  - [x] Add query cleaning
+  - [x] Handle special characters
   - [ ] Implement query expansion
-  - [ ] Handle special characters
-- [ ] Implement relevance scoring
-  - [ ] Add cosine similarity scoring
+- [x] Implement relevance scoring
+  - [x] Add cosine similarity scoring
   - [ ] Implement hybrid search (semantic + keyword)
   - [ ] Add result filtering
-- [ ] Add context window management
-  - [ ] Implement sliding window
-  - [ ] Add overlap handling
+- [x] Add context window management
+  - [x] Implement chunk mapping
+  - [x] Handle duplicate chunks
   - [ ] Optimize window size
 
 ## 4. Integration with Conversation Manager

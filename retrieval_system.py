@@ -1,12 +1,13 @@
 import numpy as np
 import json
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, Union
 import logging
 import torch
 from transformers import AutoTokenizer, AutoModel
 from tqdm import tqdm
 import re
+from query_expander import QueryExpander, ExpansionResult
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -19,7 +20,8 @@ class RetrievalSystem:
         embeddings_file: Path = Path("processed_docs", "chunk_embeddings.npz"),
         metadata_file: str = "processed_docs/chunk_metadata.json",
         max_results: int = 5,
-        similarity_threshold: float = 0.5
+        similarity_threshold: float = 0.5,
+        use_query_expansion: bool = True
     ):
         """
         Initialize the retrieval system.
@@ -29,6 +31,7 @@ class RetrievalSystem:
             metadata_file: Path to the metadata file
             max_results: Maximum number of results to return
             similarity_threshold: Minimum similarity score for results
+            use_query_expansion: Whether to use query expansion
         """
         self.model_name = model_name
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -44,6 +47,10 @@ class RetrievalSystem:
         self.metadata_file = Path(metadata_file)
         self.max_results = max_results
         self.similarity_threshold = similarity_threshold
+        self.use_query_expansion = use_query_expansion
+        
+        # Initialize query expander if needed
+        self.query_expander = QueryExpander(model_name=model_name) if use_query_expansion else None
         
         # Load data
         self._load_data()
@@ -68,25 +75,27 @@ class RetrievalSystem:
             logger.error(f"Error loading data: {str(e)}")
             raise
     
-    def preprocess_query(self, query: str) -> str:
+    def preprocess_query(self, query: Union[str, ExpansionResult]) -> str:
         """
-        Preprocess the query text.
+        Preprocess the query for embedding.
         Args:
-            query: Raw query text
+            query: Original query string or ExpansionResult
         Returns:
-            Preprocessed query text
+            Preprocessed query string
         """
-        # Clean the query
+        # If query is an ExpansionResult, use the expanded query
+        if isinstance(query, ExpansionResult):
+            query = query.expanded_query
+        
+        # Basic preprocessing
         query = query.strip()
+        query = query.lower()
         
-        # Remove special characters but keep important ones
-        query = re.sub(r'[^\w\s.,?!-]', '', query)
+        # Remove special characters but keep underscores
+        query = re.sub(r'[^\w\s_]', ' ', query)
         
-        # Normalize whitespace
-        query = re.sub(r'\s+', ' ', query)
-        
-        # Add query prefix for e5 model
-        query = f"query: {query}"
+        # Remove extra whitespace
+        query = ' '.join(query.split())
         
         return query
     
@@ -140,7 +149,8 @@ class RetrievalSystem:
         self,
         query: str,
         max_results: Optional[int] = None,
-        similarity_threshold: Optional[float] = None
+        similarity_threshold: Optional[float] = None,
+        use_query_expansion: Optional[bool] = None
     ) -> List[Dict]:
         """
         Retrieve relevant documents for a query.
@@ -148,12 +158,20 @@ class RetrievalSystem:
             query: Search query
             max_results: Optional override for max_results
             similarity_threshold: Optional override for similarity threshold
+            use_query_expansion: Optional override for query expansion
         Returns:
             List of dictionaries containing retrieved documents and their metadata
         """
         # Use provided values or defaults
         max_results = max_results or self.max_results
         similarity_threshold = similarity_threshold or self.similarity_threshold
+        use_query_expansion = use_query_expansion if use_query_expansion is not None else self.use_query_expansion
+        
+        # Expand query if enabled
+        if use_query_expansion and self.query_expander:
+            original_query = query
+            query = self.query_expander.expand_query(query)
+            # logger.info(f"Using expanded query: {query}")
         
         # Preprocess query
         processed_query = self.preprocess_query(query)
@@ -230,9 +248,20 @@ class RetrievalSystem:
         
         return "\n".join(formatted)
 
+def count_words(results: List[Dict]) -> int:
+    """
+    Count the number of words in the results.
+    Args:
+        results: List of retrieved documents
+    Returns:
+        Number of words in the results
+    """
+    return sum(len(result['content'].split()) for result in results)
+
 if __name__ == "__main__":
     # Example usage
     retrieval = RetrievalSystem()
-    query = "How do I move my character?"
+    query = "what is the meaning of characterbody 3d?"
     results = retrieval.retrieve(query)
     print(retrieval.format_results(results)) 
+    print(count_words(results))
