@@ -133,7 +133,7 @@ class QueryExpander:
         """
         # First, protect quoted strings and paths
         protected = []
-        def protect_quotes(match):
+        def protect_quotes(match: re.Match) -> str:
             protected.append(match.group(0))
             return f"__PROTECTED_{len(protected)-1}__"
         
@@ -162,6 +162,9 @@ class QueryExpander:
         
         # Protect full paths (must contain at least one slash, e.g., node/path/to/object)
         text = re.sub(r'\b[\w]+(?:/[\w]+)+\b', protect_quotes, text)
+
+        # Protect version numbers (e.g., "4.x", "3.x", "4.0", "3.5")
+        text = re.sub(r'\b\d+\.(?:x|\d+)\b', protect_quotes, text)
 
         subtexts = re.split(r'__PROTECTED_\d+__', text)
 
@@ -552,6 +555,16 @@ if __name__ == "__main__":
         "just/a/word",
         "normal word",
         "word with/slash",
+        # Add version number test cases
+        "Godot 4.x",
+        "Godot 3.x",
+        "version 4.x is great",
+        "upgrading from 3.x to 4.x",
+        "Godot 4.0",
+        "Godot 3.5",
+        "version 4.0 is great",
+        "upgrading from 3.5 to 4.0",
+        "mixed versions 3.55 and 4.x",
     ]
 
     print("\nPreprocessing examples:")
