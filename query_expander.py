@@ -163,8 +163,8 @@ class QueryExpander:
         # Protect full paths (must contain at least one slash, e.g., node/path/to/object)
         text = re.sub(r'\b[\w]+(?:/[\w]+)+\b', protect_quotes, text)
 
-        # Protect version numbers (e.g., "4.x", "3.x", "4.0", "3.5")
-        text = re.sub(r'\b\d+\.(?:x|\d+)\b', protect_quotes, text)
+        # Protect version numbers (e.g., "4.x", "3.5", "4.0.1", "3.5.2", "4.0a", "3.5b", "4.0rc1", "4.0-stable", "3.5-beta", "4.0_1")
+        text = re.sub(r'\b\d+(?:\.\d+)*(?:[a-z]+(?:-\w+)?|\.[a-z]+(?:-\w+)?|(?:[a-z]+\d+)?|(?:-\w+)?|(?:_\d+)?)?\b', protect_quotes, text)
 
         subtexts = re.split(r'__PROTECTED_\d+__', text)
 
@@ -565,6 +565,17 @@ if __name__ == "__main__":
         "version 4.0 is great",
         "upgrading from 3.5 to 4.0",
         "mixed versions 3.55 and 4.x",
+        # Add more complex version number test cases
+        "Godot 4.0.1",
+        "Godot 3.5.2",
+        "version 4.0a",
+        "version 3.5b",
+        "version 4.0rc1",
+        "version 4.0-stable",
+        "version 3.5-beta",
+        "version 4.0_1",
+        "version 3.5_2",
+        "mixed versions 4.0.1-stable and 3.5.2-beta",
     ]
 
     print("\nPreprocessing examples:")
