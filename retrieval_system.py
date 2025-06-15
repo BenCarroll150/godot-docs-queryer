@@ -5,248 +5,166 @@ from typing import List, Dict, Optional, Tuple, Union
 import logging
 import torch
 from transformers import AutoTokenizer, AutoModel
-from tqdm import tqdm
-import re
-from query_expander import QueryExpander, ExpansionResult
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 class RetrievalSystem:
-    def __init__(
-        self,
-        model_name: str = "intfloat/e5-base-v2",
-        embeddings_file: Path = Path("processed_docs", "chunk_embeddings.npz"),
-        metadata_file: str = "processed_docs/chunk_metadata.json",
-        max_results: int = 5,
-        similarity_threshold: float = 0.5,
-        use_query_expansion: bool = True
-    ):
+    def __init__(self, 
+                 model_name: str = "intfloat/e5-base-v2",
+                 embeddings_file: str = "processed_docs/chunk_embeddings.npz",
+                 metadata_file: str = "processed_docs/chunk_metadata.json",
+                 max_results: int = 5,
+                 similarity_threshold: float = 0.5):
         """
         Initialize the retrieval system.
         Args:
-            model_name: Name of the model to use for query embeddings
-            embeddings_file: Path to the saved embeddings file
+            model_name: Name of the model to use
+            embeddings_file: Path to the embeddings file
             metadata_file: Path to the metadata file
             max_results: Maximum number of results to return
             similarity_threshold: Minimum similarity score for results
-            use_query_expansion: Whether to use query expansion
         """
         self.model_name = model_name
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         logger.info(f"Using device: {self.device}")
         
-        # Load model and tokenizer
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         self.model = AutoModel.from_pretrained(model_name).to(self.device)
-        self.model.eval()
+        self.model.eval()  # Set to evaluation mode
         
-        # Load embeddings and metadata
         self.embeddings_file = Path(embeddings_file)
         self.metadata_file = Path(metadata_file)
         self.max_results = max_results
         self.similarity_threshold = similarity_threshold
-        self.use_query_expansion = use_query_expansion
         
-        # Initialize query expander if needed
-        self.query_expander = QueryExpander(model_name=model_name) if use_query_expansion else None
+        # Load embeddings and metadata
+        self.load_data()
+    
+    def load_data(self) -> None:
+        """Load the embeddings and metadata."""
+        # Load embeddings
+        embeddings_data = np.load(self.embeddings_file, allow_pickle=True)
+        self.embeddings = embeddings_data['embeddings']
+        self.chunk_mapping = embeddings_data['metadata'].item()['chunk_mapping']
+        logger.info(f"Loaded {len(self.embeddings)} embeddings")
+        logger.info(f"Embedding dimension: {self.embeddings.shape[1]}")
         
-        # Load data
-        self._load_data()
+        # Load metadata
+        with open(self.metadata_file, 'r', encoding='utf-8') as f:
+            self.chunk_metadata = json.load(f)
+        logger.info(f"Number of chunk metadata entries: {len(self.chunk_metadata)}")
     
-    def _load_data(self) -> None:
-        """Load embeddings and metadata from files."""
-        try:
-            # Load embeddings with allow_pickle=True since we have metadata
-            data = np.load(self.embeddings_file, allow_pickle=True)
-            self.embeddings = data['embeddings']
-            self.embedding_metadata = data['metadata'].item()
-            
-            # Load chunk metadata
-            with open(self.metadata_file, 'r', encoding='utf-8') as f:
-                self.chunk_metadata = json.load(f)
-            
-            logger.info(f"Loaded {len(self.embeddings)} embeddings")
-            logger.info(f"Embedding dimension: {self.embeddings.shape[1]}")
-            logger.info(f"Number of chunk metadata entries: {len(self.chunk_metadata)}")
-            
-        except Exception as e:
-            logger.error(f"Error loading data: {str(e)}")
-            raise
-    
-    def preprocess_query(self, query: Union[str, ExpansionResult]) -> str:
+    def generate_query_embedding(self, query: str) -> np.ndarray:
         """
-        Preprocess the query for embedding.
+        Generate an embedding for a query.
         Args:
-            query: Original query string or ExpansionResult
+            query: The query string
         Returns:
-            Preprocessed query string
+            The query embedding
         """
-        # If query is an ExpansionResult, use the expanded query
-        if isinstance(query, ExpansionResult):
-            query = query.expanded_query
+        # Format query for E5 model
+        formatted_query = f"query: {query}"
         
-        # Basic preprocessing
-        query = query.strip()
-        query = query.lower()
+        # Tokenize and prepare input
+        inputs = self.tokenizer(
+            formatted_query,
+            padding=True,
+            truncation=True,
+            max_length=512,
+            return_tensors="pt"
+        )
         
-        # Remove special characters but keep underscores
-        query = re.sub(r'[^\w\s_]', ' ', query)
+        # Move to GPU if available
+        if torch.cuda.is_available():
+            inputs = {k: v.to('cuda') for k, v in inputs.items()}
         
-        # Remove extra whitespace
-        query = ' '.join(query.split())
-        
-        return query
-    
-    def get_query_embedding(self, query: str) -> np.ndarray:
-        """
-        Generate embedding for the query.
-        Args:
-            query: Preprocessed query text
-        Returns:
-            Query embedding as numpy array
-        """
+        # Generate embedding
         with torch.no_grad():
-            # Tokenize and prepare input
-            inputs = self.tokenizer(
-                query,
-                padding=True,
-                truncation=True,
-                return_tensors="pt"
-            ).to(self.device)
-            
-            # Generate embedding
             outputs = self.model(**inputs)
-            
             # Use mean pooling
             attention_mask = inputs['attention_mask']
             token_embeddings = outputs.last_hidden_state
             input_mask_expanded = attention_mask.unsqueeze(-1).expand(token_embeddings.size()).float()
-            embedding = torch.sum(token_embeddings * input_mask_expanded, 1) / torch.clamp(input_mask_expanded.sum(1), min=1e-9)
-            
-            # Move to CPU and convert to numpy
-            return embedding.cpu().numpy()
+            query_embedding = torch.sum(token_embeddings * input_mask_expanded, 1) / torch.clamp(input_mask_expanded.sum(1), min=1e-9)
+        
+        return query_embedding.cpu().numpy()
     
     def compute_similarity(self, query_embedding: np.ndarray) -> np.ndarray:
         """
-        Compute cosine similarity between query and all document embeddings.
+        Compute cosine similarity between query and document embeddings.
         Args:
-            query_embedding: Query embedding
+            query_embedding: The query embedding
         Returns:
             Array of similarity scores
         """
         # Normalize embeddings
-        query_norm = np.linalg.norm(query_embedding)
+        query_norm = query_embedding / np.linalg.norm(query_embedding)
         doc_norms = np.linalg.norm(self.embeddings, axis=1)
+        doc_norms[doc_norms == 0] = 1  # Avoid division by zero
+        doc_norm = self.embeddings / doc_norms[:, np.newaxis]
         
         # Compute cosine similarity
-        similarities = np.dot(self.embeddings, query_embedding.T).flatten() / (doc_norms * query_norm)
-        
+        similarities = np.dot(doc_norm, query_norm.T).flatten()
         return similarities
     
-    def retrieve(
-        self,
-        query: str,
-        max_results: Optional[int] = None,
-        similarity_threshold: Optional[float] = None,
-        use_query_expansion: Optional[bool] = None
-    ) -> List[Dict]:
+    def retrieve(self, query: str, max_results: int = 5, similarity_threshold: float = 0.5) -> List[Dict]:
         """
         Retrieve relevant documents for a query.
         Args:
-            query: Search query
-            max_results: Optional override for max_results
-            similarity_threshold: Optional override for similarity threshold
-            use_query_expansion: Optional override for query expansion
+            query: The query string
+            max_results: Maximum number of results to return
+            similarity_threshold: Minimum similarity score for results
         Returns:
-            List of dictionaries containing retrieved documents and their metadata
+            List of dictionaries containing the retrieved documents
         """
-        # Use provided values or defaults
-        max_results = max_results or self.max_results
-        similarity_threshold = similarity_threshold or self.similarity_threshold
-        use_query_expansion = use_query_expansion if use_query_expansion is not None else self.use_query_expansion
-        
-        # Expand query if enabled
-        if use_query_expansion and self.query_expander:
-            original_query = query
-            query = self.query_expander.expand_query(query)
-            # logger.info(f"Using expanded query: {query}")
-        
-        # Preprocess query
-        processed_query = self.preprocess_query(query)
-        
         # Get query embedding
-        query_embedding = self.get_query_embedding(processed_query)
+        query_embedding = self.generate_query_embedding(query)
         
         # Compute similarities
         similarities = self.compute_similarity(query_embedding)
         
-        # Get top results
-        top_indices = np.argsort(similarities)[::-1][:max_results]
+        # Get indices of top results
+        top_indices = np.argsort(similarities)[::-1]
         
         # Prepare results
         results = []
-        seen_chunks = set()  # Track which original chunks we've already included
+        seen_chunks = set()  # Track which chunks we've already included
         
         for idx in top_indices:
             similarity = similarities[idx]
             if similarity < similarity_threshold:
                 continue
-            
+                
             # Get the original chunk index from the mapping
             try:
-                original_chunk_idx = self.embedding_metadata['chunk_mapping'][idx]
-            except (KeyError, IndexError) as e:
-                logger.warning(f"Could not find mapping for embedding index {idx}: {str(e)}")
-                continue
-            
-            # Skip if we've already included this chunk
-            if original_chunk_idx in seen_chunks:
-                continue
-            seen_chunks.add(original_chunk_idx)
-            
-            # Get chunk metadata
-            try:
+                original_chunk_idx = self.chunk_mapping[idx]
+                
+                # Skip if we've already included this chunk
+                if original_chunk_idx in seen_chunks:
+                    continue
+                seen_chunks.add(original_chunk_idx)
+                
+                # Get chunk metadata
                 chunk_meta = self.chunk_metadata[original_chunk_idx]
-            except IndexError:
-                logger.warning(f"Index {original_chunk_idx} out of range for chunk metadata. Skipping.")
+                results.append({
+                    'heading': chunk_meta.get('heading', ''),
+                    'content': chunk_meta.get('content', ''),
+                    'similarity': float(similarity),
+                    "source": chunk_meta.get("source", ""),
+                    "type": chunk_meta.get("type", ""),
+                    "text_chunk_indices": chunk_meta.get("text_chunk_indices", [])
+                })
+                
+                if len(results) >= max_results:
+                    break
+                    
+            except (IndexError, KeyError) as e:
+                logger.warning(f"Error accessing chunk data: {str(e)}")
                 continue
-            
-            results.append({
-                'content': chunk_meta.get('content', ''),
-                'heading': chunk_meta.get('heading', ''),
-                'source': chunk_meta.get('source', ''),
-                'similarity': float(similarity),
-                'type': chunk_meta.get('type', '')
-            })
-            
-            if len(results) >= max_results:
-                break
         
         return results
-    
-    def format_results(self, results: List[Dict]) -> str:
-        """
-        Format retrieval results as a string.
-        Args:
-            results: List of retrieved documents
-        Returns:
-            Formatted string with results
-        """
-        if not results:
-            return "No relevant results found."
-        
-        formatted = []
-        for i, result in enumerate(results, 1):
-            formatted.append(f"Result {i} (Similarity: {result['similarity']:.3f}):")
-            if result['heading']:
-                formatted.append(f"Heading: {result['heading']}")
-            formatted.append(f"Content: {result['content']}")
-            formatted.append(f"Source: {result['source']}")
-            formatted.append("---")
-        
-        return "\n".join(formatted)
 
 def count_words(results: List[Dict]) -> int:
     """
@@ -259,9 +177,25 @@ def count_words(results: List[Dict]) -> int:
     return sum(len(result['content'].split()) for result in results)
 
 if __name__ == "__main__":
-    # Example usage
-    retrieval = RetrievalSystem()
-    query = "what is the meaning of characterbody 3d?"
-    results = retrieval.retrieve(query)
-    print(retrieval.format_results(results)) 
-    print(count_words(results))
+    # Initialize retrieval system
+    logger.info("Initializing retrieval system...")
+    retrieval_system = RetrievalSystem()
+    
+    # Test query
+    query = "what is the meaning of queue free?"
+    logger.info(f"Processing query: {query}")
+    
+    # Get results
+    results = retrieval_system.retrieve(query)
+    
+    # Print results
+    print("\nRetrieval Results:")
+    for i, result in enumerate(results, 1):
+        print(f"\nResult {i} (Similarity: {result['similarity']:.3f}):")
+        if result['heading']:
+            print(f"Heading: {result['heading']}")
+        print(f"Content: {result['content']}")
+    
+    # Print total word count
+    total_words = sum(len(result['content'].split()) for result in results)
+    print(f"\nTotal words in results: {total_words}")

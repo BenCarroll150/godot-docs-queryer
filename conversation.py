@@ -27,8 +27,8 @@ class RAGContext:
     content: str
     source: str
     score: float
-    def print_context(self) -> None:
-        print(f"From {self.source} (relevance: {self.score:.2f}):\n{self.content}\n")
+    def print_context(self) -> str:
+        return f"From {self.source} (relevance: {self.score:.2f}):\n{self.content}\n"
 
 @dataclass
 class ConversationConfig:
@@ -374,38 +374,39 @@ class ConversationManager:
         return None
 
 
-    def print_response(self, response: Dict[str, Union[str, int, float]]) -> None:
+    def print_response(self, response: Dict[str, Union[str, int, float]]) -> str:
         """Pretty print the API response."""
-        print("\n" + "="*50)
-        print("RESPONSE")
-        print("="*50)
-        print(response["response"].strip())
+        response_str = ""
+        response_str += ("\n" + "="*50)
+        response_str += ("RESPONSE")
+        response_str += ("="*50)
+        response_str += response["response"].strip()
         
         if response["thoughts"]:
-            print("\n" + "="*50)
-            print("THOUGHTS")
-            print("="*50)
-            print(response["thoughts"].strip())
+            response_str += ("\n" + "="*50)
+            response_str += ("THOUGHTS")
+            response_str += ("="*50)
+            response_str += (response["thoughts"].strip())
         
         
         if response["context"]:
-            print("\n" + "="*50)
-            print("RAG CONTEXT")
-            print("="*50) 
+            response_str += ("\n" + "="*50)
+            response_str += ("RAG CONTEXT")
+            response_str += ("="*50) 
             for ctx in response["context"]:
-                ctx.print_context()
-            print("="*50 + "\n")
+                response_str += ctx.print_context()
+            response_str += ("="*50 + "\n")
         
-        print("\n" + "="*50)
-        print("DETAILS")
-        print("="*50)
-        print(f"Tokens generated: {response['tokens_generated']}")
-        print(f"Total tokens in conversation: {response['total_tokens']}")
+        response_str += ("\n" + "="*50)
+        response_str += ("DETAILS")
+        response_str += ("="*50)
+        response_str += (f"Tokens generated: {response['tokens_generated']}")
+        response_str += (f"Total tokens in conversation: {response['total_tokens']}")
         if response['generation_time'] > 0:
-            print(f"Generation time: {response['generation_time']:.2f} seconds")
-        print("="*50 + "\n")
+            response_str += (f"Generation time: {response['generation_time']:.2f} seconds")
+        response_str += ("="*50 + "\n")
         
-        
+        return response_str
 
 
 def interactive_chat(conv: ConversationManager) -> None:
@@ -502,8 +503,8 @@ if __name__ == "__main__":
     if args.interactive:
         interactive_chat(conv)
     elif args.message:
-        conv.print_response(conv.chat(args.message))
+        print(conv.print_response(conv.chat(args.message)))
     else:
         # Default test message if no arguments provided
         message = "What is the weather in Tokyo?"
-        conv.print_response(conv.chat(message))
+        print(conv.print_response(conv.chat(message)))
