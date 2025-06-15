@@ -146,16 +146,17 @@ class QueryExpander:
         text = re.sub(r'([a-z])([0-9])', r'\1 \2', text)
         text = re.sub(r'([0-9])([a-z])', r'\1 \2', text)
         
+        # Merge digit + d/D (e.g., '3 d' or '2 d' to '3d', case-insensitive)
+        text = re.sub(r'(\d)\s*[dD]\b', r'\1d', text)
+        
         # Split into words
         words = text.split()
         
-        # Clean each word: strip punctuation and parentheses
+        # Clean each word: replace punctuation and parentheses with space, then split again
         cleaned_words = []
         for word in words:
-            # Remove all punctuation and parentheses
             word = re.sub(r'[.,;:!?()\[\]{}"\']+', ' ', word)
-            if word:  # Only add non-empty words
-                cleaned_words.extend([w.lower() for w in word.split()])
+            cleaned_words.extend([w.lower() for w in word.split() if w])
         
         return cleaned_words
 
@@ -521,6 +522,7 @@ if __name__ == "__main__":
         "Vector2(100, 200)",
         "print('hello')",
         "process(delta: float)",
+        "PhysicsBody2D"
     ]
 
     print("\nPreprocessing examples:")
