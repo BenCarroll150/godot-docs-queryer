@@ -242,16 +242,27 @@ class MainWindow(QMainWindow):
         
         # Context display
         right_layout.addWidget(QLabel("Retrieved Context:"))
-        self.context_display = QTextEdit()
-        self.context_display.setReadOnly(True)
-        self.context_display.setFont(QFont("Segoe UI", 10))
-        self.context_display.setStyleSheet("""
-            QTextEdit {
-                line-height: 1.5;
-                color: #333333;
+        
+        # Create scroll area for context
+        self.context_scroll = QScrollArea()
+        self.context_scroll.setWidgetResizable(True)
+        self.context_scroll.setStyleSheet("""
+            QScrollArea {
+                background-color: white;
+                border: 1px solid #ccc;
+                border-radius: 4px;
             }
         """)
-        right_layout.addWidget(self.context_display)
+        
+        # Container inside the scroll area
+        self.context_container = QWidget()
+        self.context_layout = QVBoxLayout(self.context_container)
+        self.context_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.context_layout.setSpacing(12)
+        self.context_layout.setContentsMargins(24, 16, 24, 16)
+        
+        self.context_scroll.setWidget(self.context_container)
+        right_layout.addWidget(self.context_scroll)
         
         # Add panels to splitter
         splitter.addWidget(left_panel)
@@ -411,16 +422,73 @@ The system will search through the Godot documentation and provide you with rele
             self.add_message_to_chat(response['thoughts'])
         
         # Update context display
+        # Clear existing context widgets
+        while self.context_layout.count():
+            item = self.context_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        
         if response.get('context'):
-            context_text = "<h2>Retrieved Context</h2>"
             for ctx in response['context']:
-                context_text += f"""
-                    <div style="margin-bottom: 16px; padding: 8px; background-color: #f8f9fa; border-radius: 4px;">
-                        <h3 style="margin: 0 0 8px 0; color: #333333;">From {ctx.source} (relevance: {ctx.score:.2f})</h3>
-                        <p style="margin: 0; white-space: pre-wrap;">{ctx.content}</p>
-                    </div>
+                # Create context bubble
+                bubble = QTextBrowser()
+                bubble.setReadOnly(True)
+                bubble.setOpenExternalLinks(True)
+                bubble.setStyleSheet("""
+                    QTextBrowser {
+                        border: 1px solid #e0e0e0;
+                        background-color: #f8f9fa;
+                        padding: 24px;
+                        border-radius: 12px;
+                        font-family: 'Segoe UI', sans-serif;
+                        font-size: 14px;
+                        color: #333333;
+                    }
+                    pre {
+                        background-color: #f6f8fa;
+                        border-radius: 6px;
+                        padding: 12px;
+                        font-family: Consolas, monospace;
+                        white-space: pre-wrap;
+                        word-wrap: break-word;
+                    }
+                    code {
+                        background-color: #f6f8fa;
+                        padding: 2px 4px;
+                        border-radius: 4px;
+                        font-family: Consolas, monospace;
+                    }
+                """)
+                
+                # Set size policy
+                bubble.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                
+                # Create content with source info
+                # Extract just the file path from the source (remove any additional text after the file path)
+                file_path = ctx.source.split(" - ")[0] if " - " in ctx.source else ctx.source
+                source_path = file_path.replace("godot-docs\\", "https://docs.godotengine.org/en/stable/").replace("\\", "/")
+                content = f"""
+                    <div style="margin-bottom: 8px; color: #666666; font-size: 12px;">From <a href="{source_path}" style="color: #0078d4; text-decoration: none;">{ctx.source}</a> (relevance: {ctx.score:.2f})</div>
+                    <div style="white-space: pre-wrap;">{ctx.content}</div>
                 """
-            self.context_display.setHtml(context_text)
+                bubble.setHtml(content)
+                
+                # Resize to content
+                bubble.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                bubble.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                
+                # Force layout update
+                bubble.document().setTextWidth(bubble.viewport().width())
+                bubble.document().setPageSize(QSizeF(bubble.viewport().size()))
+                
+                # Get document height and add padding
+                doc_height = bubble.document().size().height()
+                padding = 48  # Account for the QTextBrowser's padding
+                bubble.setMinimumHeight(int(doc_height) + padding)
+                bubble.setMaximumHeight(int(doc_height) + padding)
+                
+                # Add to layout
+                self.context_layout.addWidget(bubble)
         else:
             self.context_display.clear()
             
@@ -452,7 +520,7 @@ The system will search through the Godot documentation and provide you with rele
                 padding: 24px;
                 border-radius: 12px;
                 font-family: 'Segoe UI', sans-serif;
-                font-size: 14px;
+                font-size: {"24px" if is_user else "14px"};
                 color: #333333;
             }}
             pre {{
