@@ -128,3 +128,5 @@ Here are some rules of thumb:
 - The system supports both interactive and single-query modes
 - Logging is implemented for debugging and monitoring
 - The system handles context truncation and token limits
+
+We could add history to the RAG retrieval for potentially better results, look for words like 'they' 'it' that might not be mentioned explicitly

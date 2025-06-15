@@ -206,25 +206,32 @@ class ConversationManager:
         Returns:
             List of message dictionaries with 'role' and 'content' keys
         """
-        system_messages = []
-        other_messages = []
+        # Ensure system message is first and properly formatted
+        messages = []
         
+        # First, add system message if it exists
+        system_msg = next((msg for msg in self.messages if msg.role == "system"), None)
+        if system_msg:
+            messages.append({
+                "role": "system",
+                "content": system_msg.content
+            })
+        
+        # Then add all other messages
         for msg in self.messages:
-            formatted_msg = {
-                "role": msg.role,
-                "content": msg.content
-            }
-            
-            # For assistant messages, include thoughts in the content if available
-            if msg.role == "assistant" and msg.thoughts:
-                formatted_msg["content"] = f"<think>{msg.thoughts}</think>\n{msg.content}"
-            
-            if msg.role == "system":
-                system_messages.append(formatted_msg)
-            else:
-                other_messages.append(formatted_msg)
+            if msg.role != "system":  # Skip system message as it's already added
+                formatted_msg = {
+                    "role": msg.role,
+                    "content": msg.content
+                }
+                
+                # For assistant messages, include thoughts in the content if available
+                if msg.role == "assistant" and msg.thoughts:
+                    formatted_msg["content"] = f"<think>{msg.thoughts}</think>\n{msg.content}"
+                
+                messages.append(formatted_msg)
         
-        return system_messages + other_messages
+        return messages
     
     def inject_rag_context(self, contexts: List[RAGContext]) -> None:
         """
@@ -309,7 +316,8 @@ class ConversationManager:
         
         # Add assistant's response to history (using cleaned response and thoughts)
         self.add_assistant_message(cleaned_response, thinking)
-        
+        rag_context = self.config.rag_contexts
+        self.clear_rag_context()
         # Format the response to match the expected structure
         return {
             "response": cleaned_response,
@@ -318,9 +326,10 @@ class ConversationManager:
             "tokens_generated": result["usage"]["completion_tokens"],
             "generation_time": 0.0,  # vLLM doesn't provide this in the response
             "total_tokens": self.total_tokens,
-            "context": self.config.rag_contexts
+            "context": rag_context
         }
-    
+        
+        
     def clear_history(self) -> None:
         """Clear the conversation history, keeping only the system prompt."""
         self.total_tokens = self.messages[0].tokens  # Keep only system message tokens

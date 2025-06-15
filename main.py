@@ -137,11 +137,17 @@ def format_response(response: dict, show_details: bool = False) -> str:
     # Create a markdown string with the response
     markdown_text = response["response"].strip()
     
+    # Add thoughts if available and verbose mode is enabled
+    if show_details and response.get("thoughts"):
+        markdown_text += "\n\n**Thoughts:**\n"
+        markdown_text += response["thoughts"].strip() + "\n"
+    
     # Add sources if available
-    if response["context"]:
-        markdown_text += "\n\n**Sources:**\n"
-        for ctx in response["context"]:
-            markdown_text += f"- {ctx.source}\n"
+    if show_details:
+        if response["context"]:
+            markdown_text += "\n\n**Sources:**\n"
+            for ctx in response["context"]:
+                markdown_text += f"- {ctx.source}\n"
     
     # Add details if requested
     if show_details:
@@ -157,7 +163,7 @@ def process_single_query(query: str, manager: ConversationManager,
                         retriever: RetrievalSystem, num_results: int, 
                         threshold: float, verbose: bool = False) -> None:
     """Process a single query and display results."""
-    logger.info(f"Processing query: {query}")
+    #logger.info(f"Processing query: {query}")
     
     # Retrieve relevant context
     results = retriever.retrieve(query, max_results=num_results, 
@@ -179,7 +185,7 @@ def process_single_query(query: str, manager: ConversationManager,
     
     # Print formatted response using rich
     markdown_text = format_response(response, show_details=verbose)
-    console.print(Panel(Markdown(markdown_text), title="Response", border_style="blue"))
+    console.print(Panel(Markdown(markdown_text), border_style="blue"))
     
     # Clear context for next query
     manager.clear_rag_context()
