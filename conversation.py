@@ -22,6 +22,15 @@ class Message:
     tokens: int = 0
 
 @dataclass
+class RAGContext:
+    """Represents a context item for RAG (Retrieval Augmented Generation)."""
+    content: str
+    source: str
+    score: float
+    def print_context(self) -> None:
+        print(f"From {self.source} (relevance: {self.score:.2f}):\n{self.content}\n")
+
+@dataclass
 class ConversationConfig:
     """Configuration for a conversation."""
     name: str
@@ -33,7 +42,9 @@ class ConversationConfig:
     temperature: float = 0.7
     max_new_tokens: int = 8192
     max_context_length: int = 32768
-    
+    rag_contexts: Optional[List[RAGContext]] = None
+
+
     def __post_init__(self):
         """Load context from files after initialization."""
         self._load_context()
@@ -67,7 +78,8 @@ class ConversationManager:
         model_name: str = DEFAULT_MODEL,
         temperature: float = 0.7,
         max_new_tokens: int = 8192,
-        max_context_length: int = 32768
+        max_context_length: int = 32768,
+        rag_contexts: Optional[List[RAGContext]] = None
     ):
         """
         Initialize the conversation manager.
@@ -92,7 +104,8 @@ class ConversationManager:
                 model_name=model_name,
                 temperature=temperature,
                 max_new_tokens=max_new_tokens,
-                max_context_length=max_context_length
+                max_context_length=max_context_length,
+                rag_contexts=rag_contexts
             )
         
         self.config = config
@@ -213,6 +226,35 @@ class ConversationManager:
         
         return system_messages + other_messages
     
+    def inject_rag_context(self, contexts: List[RAGContext]) -> None:
+        """
+        Inject RAG context into the conversation.
+        
+        Args:
+            contexts: List of RAGContext objects containing the context to inject
+        """
+        self.config.rag_contexts = contexts
+        # Format the context into a string
+        context_str = "Context Information:\n"
+        for ctx in contexts:
+            context_str += f"\nFrom {ctx.source} (relevance: {ctx.score:.2f}):\n{ctx.content}\n"
+        
+        # Add the context to the system message
+        if self.messages and self.messages[0].role == "system":
+            self.messages[0].content += f"\n\n{context_str}"
+            self.messages[0].tokens = self._count_tokens(self.messages[0].content)
+            self.total_tokens = sum(m.tokens for m in self.messages)
+
+    def clear_rag_context(self) -> None:
+        """Clear any injected RAG context from the conversation."""
+        if self.messages and self.messages[0].role == "system":
+            # Reset to original system prompt
+            self.messages[0].content = self.config.system_prompt
+            self.messages[0].tokens = self._count_tokens(self.messages[0].content)
+            self.total_tokens = sum(m.tokens for m in self.messages)
+            # Clear the stored contexts
+            self.config.rag_contexts = None
+    
     def chat(
         self,
         message: str,
@@ -276,6 +318,7 @@ class ConversationManager:
             "tokens_generated": result["usage"]["completion_tokens"],
             "generation_time": 0.0,  # vLLM doesn't provide this in the response
             "total_tokens": self.total_tokens,
+            "context": self.config.rag_contexts
         }
     
     def clear_history(self) -> None:
@@ -331,27 +374,38 @@ class ConversationManager:
         return None
 
 
-def print_response(response: Dict[str, Union[str, int, float]]) -> None:
-    """Pretty print the API response."""
-    print("\n" + "="*50)
-    print("RESPONSE")
-    print("="*50)
-    print(response["response"].strip())
-    
-    if response["thoughts"]:
+    def print_response(self, response: Dict[str, Union[str, int, float]]) -> None:
+        """Pretty print the API response."""
         print("\n" + "="*50)
-        print("THOUGHTS")
+        print("RESPONSE")
         print("="*50)
-        print(response["thoughts"].strip())
-    
-    print("\n" + "="*50)
-    print("DETAILS")
-    print("="*50)
-    print(f"Tokens generated: {response['tokens_generated']}")
-    print(f"Total tokens in conversation: {response['total_tokens']}")
-    if response['generation_time'] > 0:
-        print(f"Generation time: {response['generation_time']:.2f} seconds")
-    print("="*50 + "\n")
+        print(response["response"].strip())
+        
+        if response["thoughts"]:
+            print("\n" + "="*50)
+            print("THOUGHTS")
+            print("="*50)
+            print(response["thoughts"].strip())
+        
+        
+        if response["context"]:
+            print("\n" + "="*50)
+            print("RAG CONTEXT")
+            print("="*50) 
+            for ctx in response["context"]:
+                ctx.print_context()
+            print("="*50 + "\n")
+        
+        print("\n" + "="*50)
+        print("DETAILS")
+        print("="*50)
+        print(f"Tokens generated: {response['tokens_generated']}")
+        print(f"Total tokens in conversation: {response['total_tokens']}")
+        if response['generation_time'] > 0:
+            print(f"Generation time: {response['generation_time']:.2f} seconds")
+        print("="*50 + "\n")
+        
+        
 
 
 def interactive_chat(conv: ConversationManager) -> None:
@@ -448,8 +502,8 @@ if __name__ == "__main__":
     if args.interactive:
         interactive_chat(conv)
     elif args.message:
-        print_response(conv.chat(args.message))
+        conv.print_response(conv.chat(args.message))
     else:
         # Default test message if no arguments provided
         message = "What is the weather in Tokyo?"
-        print_response(conv.chat(message))
+        conv.print_response(conv.chat(message))
