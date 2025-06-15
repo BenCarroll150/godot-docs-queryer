@@ -131,34 +131,46 @@ class QueryExpander:
         Returns:
             List of preprocessed words
         """
-        # Split snake_case into words
-        text = text.replace('_', ' ')
+        # First, protect quoted strings and paths
+        protected = []
+        def protect_quotes(match):
+            protected.append(match.group(0))
+            return f"__PROTECTED_{len(protected)-1}__"
         
-        # Split PascalCase and camelCase into words
-        # First add spaces before capital letters that follow lowercase
-        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
-        # Then add spaces before capital letters that follow numbers
-        text = re.sub(r'([0-9])([A-Z])', r'\1 \2', text)
-        # Finally add spaces before capital letters that follow other capital letters
-        text = re.sub(r'([A-Z])([A-Z][a-z])', r'\1 \2', text)
+        def clean_text(text: str) -> str:
+            # Replace newlines with spaces.
+            text = re.sub(r'\n', ' ', text)
+            # Split PascalCase and camelCase into words
+            text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+            text = re.sub(r'([0-9])([A-Z])', r'\1 \2', text)
+            text = re.sub(r'([A-Z])([A-Z][a-z])', r'\1 \2', text)
+            # Split snake_case into words
+            text = re.sub(r'_', ' ', text)
+            # Split numbers from letters
+            text = re.sub(r'([a-z])([0-9])', r'\1 \2', text)
+            text = re.sub(r'([0-9])([a-z])', r'\1 \2', text)
+            
+            # Merge digit + d/D (e.g., '3 d' or '2 d' to '3d', case-insensitive)
+            text = re.sub(r'(\d)\s*[dD]\b', r'\1d', text)
+            
+            # Clean punctuation
+            text = re.sub(r'[.,;:!?()\[\]{}"\']+', ' ', text)
+            return [word.lower() for word in text.split()]
         
-        # Split numbers from letters
-        text = re.sub(r'([a-z])([0-9])', r'\1 \2', text)
-        text = re.sub(r'([0-9])([a-z])', r'\1 \2', text)
+        # Protect quoted strings (including empty quotes)
+        text = re.sub(r'"[^"]*"', protect_quotes, text)
         
-        # Merge digit + d/D (e.g., '3 d' or '2 d' to '3d', case-insensitive)
-        text = re.sub(r'(\d)\s*[dD]\b', r'\1d', text)
-        
-        # Split into words
-        words = text.split()
-        
-        # Clean each word: replace punctuation and parentheses with space, then split again
-        cleaned_words = []
-        for word in words:
-            word = re.sub(r'[.,;:!?()\[\]{}"\']+', ' ', word)
-            cleaned_words.extend([w.lower() for w in word.split() if w])
-        
-        return cleaned_words
+        # Protect full paths (must contain at least one slash, e.g., node/path/to/object)
+        text = re.sub(r'\b[\w]+(?:/[\w]+)+\b', protect_quotes, text)
+
+        subtexts = re.split(r'__PROTECTED_\d+__', text)
+
+        clean_texts = []
+        for subtext in subtexts:
+            clean_texts.extend(clean_text(subtext))
+            if protected:
+                clean_texts.append(protected.pop(0))
+        return clean_texts
 
     def build_vocabulary(self, corpus: List[str]) -> None:
         """
@@ -171,11 +183,22 @@ class QueryExpander:
         for text in corpus:
             # Preprocess text
             words = self._preprocess_text(text)
-            word_freq.update(words)
+            # Only add non-empty words after cleaning
+            word_freq.update(word for word in words if word)
         
-        # Filter by frequency and add to vocabulary
-        self.vocabulary = {word for word, freq in word_freq.items() 
-                         if freq >= self.min_word_freq}
+        # Create a mapping of cleaned words to their original forms
+        # This helps us keep the most frequent version of each word
+        cleaned_to_original = {}
+        for word, freq in word_freq.items():
+            if freq >= self.min_word_freq:
+                cleaned = self._preprocess_text(word)[0] if self._preprocess_text(word) else word
+                if cleaned:
+                    # If we've seen this cleaned word before, keep the more frequent version
+                    if cleaned not in cleaned_to_original or word_freq[word] > word_freq[cleaned_to_original[cleaned]]:
+                        cleaned_to_original[cleaned] = word
+        
+        # Use the deduplicated, cleaned words for vocabulary
+        self.vocabulary = set(cleaned_to_original.keys())
         
         # Save vocabulary
         if self.vocab_file:
@@ -354,10 +377,13 @@ class QueryExpander:
         Returns:
             List of (word, similarity) tuples
         """
+        # Clean the input word
+        cleaned_word = self._preprocess_text(word)[0] if self._preprocess_text(word) else word
+        
         # Try to find the word in vocabulary or get closest match
-        word = self.find_closest_word(word)
+        word = self.find_closest_word(cleaned_word)
         if not word:
-            logger.warning(f"Word '{word}' not found in vocabulary and no close matches")
+            logger.warning(f"Word '{cleaned_word}' not found in vocabulary and no close matches")
             return []
         
         if word not in self.word_embeddings:
@@ -380,20 +406,16 @@ class QueryExpander:
                     if is_technical 
                     else self.similarity_threshold)
         
-        #logger.info(f"Finding similar words for '{word}' (technical: {is_technical}, threshold: {threshold:.2f})")
-        
-        # Get top similarities for debugging
-        #top_indices = np.argsort(similarities)[::-1][:5]  # Get top 5
-        #logger.info(f"Top similarities for '{word}':")
-        # for idx in top_indices:
-        #     if keys[idx] != word:  # Skip the word itself
-        #         logger.info(f"  {keys[idx]}: {similarities[idx]:.3f}")
-        
-        # Filter and sort results
-        results = [
-            (w, float(sim)) for w, sim in zip(keys, similarities)
-            if w != word and sim > threshold
-        ]
+        # Filter and sort results, cleaning each word and deduplicating
+        seen_words = set()
+        results = []
+        for w, sim in zip(keys, similarities):
+            if w != word and sim > threshold:
+                # Clean the similar word
+                cleaned_w = self._preprocess_text(w)[0] if self._preprocess_text(w) else w
+                if cleaned_w and cleaned_w not in seen_words:  # Only add if not seen before
+                    seen_words.add(cleaned_w)
+                    results.append((cleaned_w, float(sim)))
         
         if not results:
             logger.warning(f"No similar words found for '{word}' above threshold {threshold:.2f}")
@@ -522,7 +544,14 @@ if __name__ == "__main__":
         "Vector2(100, 200)",
         "print('hello')",
         "process(delta: float)",
-        "PhysicsBody2D"
+        "PhysicsBody2D",
+        # Add path test cases
+        "movement/run",
+        "node/path/to/object",
+        "string/with/slashes",
+        "just/a/word",
+        "normal word",
+        "word with/slash",
     ]
 
     print("\nPreprocessing examples:")
