@@ -123,6 +123,42 @@ class QueryExpander:
         else:
             logger.info("No vocabulary file found, will create from corpus")
     
+    def _preprocess_text(self, text: str) -> List[str]:
+        """
+        Preprocess text by splitting compound words and normalizing case.
+        Args:
+            text: Input text
+        Returns:
+            List of preprocessed words
+        """
+        # Split snake_case into words
+        text = text.replace('_', ' ')
+        
+        # Split PascalCase and camelCase into words
+        # First add spaces before capital letters that follow lowercase
+        text = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)
+        # Then add spaces before capital letters that follow numbers
+        text = re.sub(r'([0-9])([A-Z])', r'\1 \2', text)
+        # Finally add spaces before capital letters that follow other capital letters
+        text = re.sub(r'([A-Z])([A-Z][a-z])', r'\1 \2', text)
+        
+        # Split numbers from letters
+        text = re.sub(r'([a-z])([0-9])', r'\1 \2', text)
+        text = re.sub(r'([0-9])([a-z])', r'\1 \2', text)
+        
+        # Split into words
+        words = text.split()
+        
+        # Clean each word: strip punctuation and parentheses
+        cleaned_words = []
+        for word in words:
+            # Remove all punctuation and parentheses
+            word = re.sub(r'[.,;:!?()\[\]{}"\']+', ' ', word)
+            if word:  # Only add non-empty words
+                cleaned_words.extend([w.lower() for w in word.split()])
+        
+        return cleaned_words
+
     def build_vocabulary(self, corpus: List[str]) -> None:
         """
         Build vocabulary from corpus.
@@ -132,8 +168,8 @@ class QueryExpander:
         # Count word frequencies
         word_freq = Counter()
         for text in corpus:
-            # Clean and tokenize text, preserving underscores
-            words = re.findall(r'\b[\w_]+\b', text.lower())
+            # Preprocess text
+            words = self._preprocess_text(text)
             word_freq.update(words)
         
         # Filter by frequency and add to vocabulary
@@ -380,7 +416,7 @@ class QueryExpander:
         corrections = {}
         
         # First, try to match compound words
-        compound_words = re.findall(r'\b[\w_]+\b', query.lower())
+        compound_words = self._preprocess_text(query)
         #logger.info(f"Found compound words: {compound_words}")
         
         for word in compound_words:
@@ -459,14 +495,12 @@ if __name__ == "__main__":
     corpus = [
         item["content"] for item in json.load(open("processed_docs/processed_chunks.json", "r"))
     ]
-    print(len(corpus))
-    print(corpus[0])
+
     # Build vocabulary
     expander.build_vocabulary(corpus)
-    print("characterbody3d" in expander.vocabulary)
     
     # Test query expansion
-    query = "How do I move my characterbody_2d?"
+    query = "queue_free()"
     result = expander.expand_query(query)
     print(f"Original: {result.original_query}")
     print(f"Expanded: {result.expanded_query}")
@@ -474,3 +508,21 @@ if __name__ == "__main__":
     print("\nExpansions:")
     for word, expansions in result.expansions.items():
         print(f"{word}: {expansions}")
+    
+    examples = [
+        "MyClass",
+        "my_class",
+        "CharacterBody3D",
+        "move_and_slide",
+        "ALLCAPSWord",
+        "set_process_input",
+        "queue_free()",
+        "get_node().position",
+        "Vector2(100, 200)",
+        "print('hello')",
+        "process(delta: float)",
+    ]
+
+    print("\nPreprocessing examples:")
+    for ex in examples:
+        print(f"{ex} -> {expander._preprocess_text(ex)}")
