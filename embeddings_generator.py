@@ -137,6 +137,7 @@ class EmbeddingsGenerator:
 
         all_texts = []
         chunk_mapping = []  # Maps each text chunk to its original chunk index
+        embedded_chunks = []  # Store the actual text chunks that were embedded
         
         # Process chunks and prepare texts
         for i, chunk in enumerate(tqdm(chunks, desc="Processing chunks")):
@@ -153,6 +154,18 @@ class EmbeddingsGenerator:
                     continue
             all_texts.extend(text_chunks)
             chunk_mapping.extend([i] * len(text_chunks))
+            
+            # Store the embedded chunks with their metadata
+            for text_chunk in text_chunks:
+                # Remove the "passage: " prefix for storage
+                clean_text = text_chunk.replace("passage: ", "", 1) if text_chunk.startswith("passage: ") else text_chunk
+                embedded_chunks.append({
+                    'heading': chunk.get('heading', ''),
+                    'content': clean_text,
+                    'source': chunk.get('source', ''),
+                    'type': chunk.get('type', ''),
+                    'original_chunk_index': i
+                })
         
         # Generate embeddings
         embeddings = []
@@ -211,21 +224,9 @@ class EmbeddingsGenerator:
         )
         logger.info(f"Saved embeddings to {self.embeddings_file}")
         
-        # Save chunk metadata (chunk information without the content)
-        metadata = []
-        for i, chunk in enumerate(chunks):
-            # Find all text chunks that came from this original chunk
-            text_chunk_indices = [j for j, orig_idx in enumerate(chunk_mapping) if orig_idx == i]
-            metadata.append({
-                'heading': chunk.get('heading', ''),
-                'content': chunk.get('content', ''),  # Add the content field
-                'source': chunk.get('source', ''),
-                'type': chunk.get('type', ''),
-                'text_chunk_indices': text_chunk_indices  # Store which embeddings correspond to this chunk
-            })
-        
+        # Save the actual embedded chunks as metadata (not the original large chunks)
         with open(self.metadata_file, 'w', encoding='utf-8') as f:
-            json.dump(metadata, f, indent=2)
+            json.dump(embedded_chunks, f, indent=2)
         logger.info(f"Saved metadata to {self.metadata_file}")
         
         # Log some statistics
@@ -233,6 +234,10 @@ class EmbeddingsGenerator:
         logger.info(f"Total embeddings generated: {len(embeddings_array)}")
         logger.info(f"Original chunks: {len(chunks)}")
         logger.info(f"Average chunks per original chunk: {len(embeddings_array) / len(chunks):.2f}")
+        
+        # Log chunk size statistics
+        chunk_sizes = [self.tokenize_length_for_e5(chunk['content'], prefix=False) for chunk in embedded_chunks]
+        logger.info(f"Embedded chunk sizes - Min: {min(chunk_sizes)}, Max: {max(chunk_sizes)}, Avg: {sum(chunk_sizes)/len(chunk_sizes):.1f}")
 
 if __name__ == "__main__":
     generator = EmbeddingsGenerator()

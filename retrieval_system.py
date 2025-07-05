@@ -47,7 +47,6 @@ class RetrievalSystem:
         # Load embeddings
         embeddings_data = np.load(self.embeddings_file, allow_pickle=True)
         self.embeddings = embeddings_data['embeddings']
-        self.chunk_mapping = embeddings_data['metadata'].item()['chunk_mapping']
         logger.info(f"Loaded {len(self.embeddings)} embeddings")
         logger.info(f"Embedding dimension: {self.embeddings.shape[1]}")
         
@@ -130,38 +129,30 @@ class RetrievalSystem:
         
         # Prepare results
         results = []
-        seen_chunks = set()  # Track which chunks we've already included
         
         for idx in top_indices:
             similarity = similarities[idx]
             if similarity < similarity_threshold:
                 continue
                 
-            # Get the original chunk index from the mapping
+            # Each embedding now maps directly to a metadata entry
             try:
-                original_chunk_idx = self.chunk_mapping[idx]
-                
-                # Skip if we've already included this chunk
-                if original_chunk_idx in seen_chunks:
-                    continue
-                seen_chunks.add(original_chunk_idx)
-                
-                # Get chunk metadata
-                chunk_meta = self.chunk_metadata[original_chunk_idx]
+                # Get chunk metadata directly using the embedding index
+                chunk_meta = self.chunk_metadata[idx]
                 results.append({
                     'heading': chunk_meta.get('heading', ''),
                     'content': chunk_meta.get('content', ''),
                     'similarity': float(similarity),
                     "source": chunk_meta.get("source", ""),
                     "type": chunk_meta.get("type", ""),
-                    "text_chunk_indices": chunk_meta.get("text_chunk_indices", [])
+                    "original_chunk_index": chunk_meta.get("original_chunk_index", -1)
                 })
                 
                 if len(results) >= max_results:
                     break
                     
             except (IndexError, KeyError) as e:
-                logger.warning(f"Error accessing chunk data: {str(e)}")
+                logger.warning(f"Error accessing chunk data for index {idx}: {str(e)}")
                 continue
         
         return results
