@@ -213,7 +213,7 @@ class MainWindow(QMainWindow):
         results_layout.addWidget(QLabel("Number of Results:"))
         self.num_results = QSpinBox()
         self.num_results.setRange(1, 10)
-        self.num_results.setValue(3)
+        self.num_results.setValue(5)
         results_layout.addWidget(self.num_results)
         settings_layout.addLayout(results_layout)
         
@@ -285,12 +285,12 @@ class MainWindow(QMainWindow):
         self.retriever = RetrievalSystem()
         
         # Initialize conversation manager with Godot-specific system prompt
-        system_prompt = """You are a helpful assistant that can answer questions about the Godot engine. 
-    Use only the context provided to answer the question. If you don't know the answer, or the information 
-    is not in the context, say so. You may then use your knowledge of the Godot engine to answer the question.
-    If a function is mentioned and the function signature is in your context, provide the full function signature.
-    Reference the source of the information in your response. List all sources you used to answer the question.
-    Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM godot-docs/ ONWARDS]"""
+        system_prompt = " ".join("""You are a helpful assistant that can answer questions about the Godot engine. 
+Use only the context provided to answer the question. If you don't know the answer, or the information 
+is not in the context, say so. You may then use your knowledge of the Godot engine to answer the question.
+If a function is mentioned and the function signature is in your context, provide the full function signature.
+Reference the source of the information in your response. List all sources you used to answer the question.
+Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM godot-docs/ ONWARDS]""".split("\n"))
         
         self.manager = ConversationManager(system_prompt=system_prompt)
 
@@ -318,17 +318,7 @@ class MainWindow(QMainWindow):
 
     def display_welcome_message(self):
         """Display welcome message in the chat display."""
-        welcome_text = """# Welcome to the Godot Documentation Query System!
-
-You can ask questions about the Godot engine, and I'll help you find relevant information from the documentation.
-
-Some example queries:
-- How do I create a new scene?
-- What's the difference between Node2D and Node3D?
-- How do I handle input in Godot?
-- Explain the physics system in Godot
-
-The system will search through the Godot documentation and provide you with relevant information and examples."""
+        welcome_text = """# Welcome to the Godot Documentation Query System!"""
         
         # Create welcome message bubble
         welcome_bubble = QTextBrowser()
@@ -500,7 +490,12 @@ The system will search through the Godot documentation and provide you with rele
     def handle_error(self, error_message: str):
         """Handle any errors that occur during processing."""
         self.add_message_to_chat(f"Error: {error_message}")
-        self.context_display.clear()
+        
+        # Clear existing context widgets
+        while self.context_layout.count():
+            item = self.context_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         
         # Re-enable input
         self.query_input.setEnabled(True)
@@ -590,8 +585,29 @@ The system will search through the Godot documentation and provide you with rele
 
 def markdown_to_html(md_text):
     """Convert markdown text to HTML with proper styling."""
-    html = markdown.markdown(md_text, extensions=['fenced_code', 'codehilite'])
-    return f"<div style='font-family: Segoe UI; font-size: 14px;'>{html}</div>"
+    html = markdown.markdown(md_text, extensions=['fenced_code', 'codehilite', 'tables'])
+    return f"""<div style='font-family: Segoe UI; font-size: 14px;'>
+        <style>
+            table {{
+                border-collapse: collapse;
+                width: 100%;
+                margin: 10px 0;
+            }}
+            th, td {{
+                border: 1px solid #ddd;
+                padding: 8px;
+                text-align: left;
+            }}
+            th {{
+                background-color: #f2f2f2;
+                font-weight: bold;
+            }}
+            tr:nth-child(even) {{
+                background-color: #f9f9f9;
+            }}
+        </style>
+        {html}
+    </div>"""
 
 def main():
     app = QApplication(sys.argv)
