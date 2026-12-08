@@ -101,7 +101,7 @@ def setup_logging(args):
         log_file = log_dir / f"conversation_{timestamp}.log"
     
     # Configure logging
-    handlers = [logging.FileHandler(log_file)]
+    handlers: list[logging.Handler] = [logging.FileHandler(log_file)]
     
     # Only add console handler if verbose mode is enabled
     if args.verbose:
@@ -154,8 +154,6 @@ def format_response(response: dict, show_details: bool = False) -> str:
         markdown_text += "\n\n**Details:**\n"
         markdown_text += f"- Tokens generated: {response['tokens_generated']}\n"
         markdown_text += f"- Total tokens: {response['total_tokens']}\n"
-        if response['generation_time'] > 0:
-            markdown_text += f"- Generation time: {response['generation_time']:.2f}s\n"
     
     return markdown_text
 

@@ -2,7 +2,7 @@ import sys
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QTextEdit, QLineEdit, QPushButton, 
                             QLabel, QSplitter, QCheckBox, QSpinBox, QDoubleSpinBox,
-                            QScrollArea, QSizePolicy, QTextBrowser)
+                            QScrollArea, QSizePolicy, QTextBrowser, QComboBox)
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QSizeF
 from PyQt6.QtGui import QFont, QTextCursor, QTextBlockFormat
 import logging
@@ -19,13 +19,15 @@ class QueryWorker(QThread):
     finished = pyqtSignal(dict)
     error = pyqtSignal(str)
 
-    def __init__(self, manager, retriever, query, num_results, threshold):
+    def __init__(self, manager, retriever, query, num_results, threshold, balance_sources, source_filter):
         super().__init__()
         self.manager = manager
         self.retriever = retriever
         self.query = query
         self.num_results = num_results
         self.threshold = threshold
+        self.balance_sources = balance_sources
+        self.source_filter = source_filter
         
     def run(self):
         try:
@@ -33,7 +35,9 @@ class QueryWorker(QThread):
             results = self.retriever.retrieve(
                 self.query,
                 max_results=self.num_results,
-                similarity_threshold=self.threshold
+                similarity_threshold=self.threshold,
+                balance_sources=self.balance_sources,
+                source_filter=self.source_filter
             )
             
             # Convert results to RAGContext objects
@@ -233,6 +237,22 @@ class MainWindow(QMainWindow):
         self.show_thoughts.setChecked(False)
         settings_layout.addWidget(self.show_thoughts)
         
+        # Source balance controls
+        balance_layout = QHBoxLayout()
+        balance_layout.setSpacing(8)
+        balance_layout.addWidget(QLabel("Source Balance:"))
+        
+        self.source_balance = QComboBox()
+        self.source_balance.addItems([
+            "Balanced (60% docs, 40% code)",
+            "All sources (by relevance)",
+            "Documentation only",
+            "Code only"
+        ])
+        self.source_balance.setCurrentIndex(0)  # Default to balanced
+        balance_layout.addWidget(self.source_balance)
+        settings_layout.addLayout(balance_layout)
+        
         # Clear button
         self.clear_button = QPushButton("Clear Conversation")
         self.clear_button.clicked.connect(self.clear_conversation)
@@ -386,13 +406,33 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
         # Clear input
         self.query_input.clear()
         
+        # Determine source balance settings
+        balance_option = self.source_balance.currentText()
+        if balance_option.startswith("Balanced"):
+            balance_sources = True
+            source_filter = "all"
+        elif balance_option.startswith("All sources"):
+            balance_sources = False
+            source_filter = "all"
+        elif balance_option.startswith("Documentation"):
+            balance_sources = False
+            source_filter = "docs"
+        elif balance_option.startswith("Code"):
+            balance_sources = False
+            source_filter = "code"
+        else:
+            balance_sources = True
+            source_filter = "all"
+        
         # Create worker for processing
         self.worker = QueryWorker(
             self.manager,
             self.retriever,
             query,
             self.num_results.value(),
-            self.threshold.value()
+            self.threshold.value(),
+            balance_sources,
+            source_filter
         )
         
         # Connect signals
@@ -456,10 +496,21 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
                 # Create content with source info
                 # Extract just the file path from the source (remove any additional text after the file path)
                 file_path = ctx.source.split(" - ")[0] if " - " in ctx.source else ctx.source
-                source_path = file_path.replace("godot-docs\\", "https://docs.godotengine.org/en/stable/").replace("\\", "/")
+                
+                # Determine if this is code or documentation and style accordingly
+                is_code = ctx.source.endswith(('.gd', '.cs', '.tscn'))
+                source_type = "📁 Code" if is_code else "📖 Docs"
+                
+                if file_path.startswith("godot-docs"):
+                    source_path = file_path.replace("godot-docs\\", "https://docs.godotengine.org/en/stable/").replace("\\", "/")
+                    source_link = f'<a href="{source_path}" style="color: #0078d4; text-decoration: none;">{ctx.source}</a>'
+                else:
+                    # For code files, just show the path without making it a link
+                    source_link = f'<span style="color: #666666;">{ctx.source}</span>'
+                
                 content = f"""
-                    <div style="margin-bottom: 8px; color: #666666; font-size: 12px;">From <a href="{source_path}" style="color: #0078d4; text-decoration: none;">{ctx.source}</a> (relevance: {ctx.score:.2f})</div>
-                    <div style="white-space: pre-wrap;">{ctx.content}</div>
+                    <div style="margin-bottom: 8px; color: #666666; font-size: 12px;">{source_type} from {source_link} (relevance: {ctx.score:.2f})</div>
+                    <div style="white-space: pre-wrap; font-family: {'"Consolas", "Monaco", "Lucida Console", monospace' if is_code else '"Segoe UI", sans-serif'}; background-color: {'#f8f8f8' if is_code else 'white'}; padding: {'8px' if is_code else '0'}; border-radius: {'4px' if is_code else '0'};">{ctx.content}</div>
                 """
                 bubble.setHtml(content)
                 

@@ -108,13 +108,16 @@ class RetrievalSystem:
         similarities = np.dot(doc_norm, query_norm.T).flatten()
         return similarities
     
-    def retrieve(self, query: str, max_results: int = 5, similarity_threshold: float = 0.5) -> List[Dict]:
+    def retrieve(self, query: str, max_results: int = 5, similarity_threshold: float = 0.5, 
+                 balance_sources: bool = True, source_filter: str = "all") -> List[Dict]:
         """
         Retrieve relevant documents for a query.
         Args:
             query: The query string
             max_results: Maximum number of results to return
             similarity_threshold: Minimum similarity score for results
+            balance_sources: If True, try to get a mix of code and documentation results
+            source_filter: Filter by source type ("all", "docs", "code")
         Returns:
             List of dictionaries containing the retrieved documents
         """
@@ -127,35 +130,98 @@ class RetrievalSystem:
         # Get indices of top results
         top_indices = np.argsort(similarities)[::-1]
         
-        # Prepare results
-        results = []
-        
-        for idx in top_indices:
-            similarity = similarities[idx]
-            if similarity < similarity_threshold:
-                continue
-                
-            # Each embedding now maps directly to a metadata entry
-            try:
-                # Get chunk metadata directly using the embedding index
-                chunk_meta = self.chunk_metadata[idx]
-                results.append({
-                    'heading': chunk_meta.get('heading', ''),
-                    'content': chunk_meta.get('content', ''),
-                    'similarity': float(similarity),
-                    "source": chunk_meta.get("source", ""),
-                    "type": chunk_meta.get("type", ""),
-                    "original_chunk_index": chunk_meta.get("original_chunk_index", -1)
-                })
-                
-                if len(results) >= max_results:
-                    break
+        # Separate results by source type if balancing is enabled
+        if balance_sources and source_filter == "all":
+            doc_results = []
+            code_results = []
+            
+            for idx in top_indices:
+                similarity = similarities[idx]
+                if similarity < similarity_threshold:
+                    continue
                     
-            except (IndexError, KeyError) as e:
-                logger.warning(f"Error accessing chunk data for index {idx}: {str(e)}")
-                continue
+                try:
+                    chunk_meta = self.chunk_metadata[idx]
+                    result = {
+                        'heading': chunk_meta.get('heading', ''),
+                        'content': chunk_meta.get('content', ''),
+                        'similarity': float(similarity),
+                        "source": chunk_meta.get("source", ""),
+                        "type": chunk_meta.get("type", ""),
+                        "original_chunk_index": chunk_meta.get("original_chunk_index", -1)
+                    }
+                    
+                    # Classify as code or documentation
+                    source = chunk_meta.get("source", "")
+                    is_code = any(source.endswith(ext) for ext in ['.gd', '.cs', '.tscn']) or chunk_meta.get("type", "").startswith("code_")
+                    
+                    if is_code:
+                        code_results.append(result)
+                    else:
+                        doc_results.append(result)
+                        
+                except (IndexError, KeyError) as e:
+                    logger.warning(f"Error accessing chunk data for index {idx}: {str(e)}")
+                    continue
+            
+            # Balance the results - aim for roughly 60% docs, 40% code
+            target_docs = max(1, int(max_results * 0.6))
+            target_code = max_results - target_docs
+            
+            # Take the best from each category
+            balanced_results = []
+            balanced_results.extend(doc_results[:target_docs])
+            balanced_results.extend(code_results[:target_code])
+            
+            # If we don't have enough of one type, fill with the other
+            if len(balanced_results) < max_results:
+                remaining = max_results - len(balanced_results)
+                if len(doc_results) > target_docs:
+                    balanced_results.extend(doc_results[target_docs:target_docs + remaining])
+                elif len(code_results) > target_code:
+                    balanced_results.extend(code_results[target_code:target_code + remaining])
+            
+            # Sort by similarity score
+            balanced_results.sort(key=lambda x: x['similarity'], reverse=True)
+            return balanced_results[:max_results]
         
-        return results
+        else:
+            # Original logic for non-balanced or filtered results
+            results = []
+            
+            for idx in top_indices:
+                similarity = similarities[idx]
+                if similarity < similarity_threshold:
+                    continue
+                    
+                try:
+                    chunk_meta = self.chunk_metadata[idx]
+                    source = chunk_meta.get("source", "")
+                    chunk_type = chunk_meta.get("type", "")
+                    
+                    # Apply source filter
+                    if source_filter == "docs" and (any(source.endswith(ext) for ext in ['.gd', '.cs', '.tscn']) or chunk_type.startswith("code_")):
+                        continue
+                    elif source_filter == "code" and not (any(source.endswith(ext) for ext in ['.gd', '.cs', '.tscn']) or chunk_type.startswith("code_")):
+                        continue
+                    
+                    results.append({
+                        'heading': chunk_meta.get('heading', ''),
+                        'content': chunk_meta.get('content', ''),
+                        'similarity': float(similarity),
+                        "source": chunk_meta.get("source", ""),
+                        "type": chunk_meta.get("type", ""),
+                        "original_chunk_index": chunk_meta.get("original_chunk_index", -1)
+                    })
+                    
+                    if len(results) >= max_results:
+                        break
+                        
+                except (IndexError, KeyError) as e:
+                    logger.warning(f"Error accessing chunk data for index {idx}: {str(e)}")
+                    continue
+            
+            return results
 
 def count_words(results: List[Dict]) -> int:
     """

@@ -1,4 +1,4 @@
-from typing import List, Dict, Optional, Union, Tuple
+from typing import List, Dict, Optional, Union, Tuple, cast
 from dataclasses import dataclass, field
 import json
 from datetime import datetime
@@ -267,7 +267,7 @@ class ConversationManager:
         message: str,
         temperature: Optional[float] = None,
         max_new_tokens: Optional[int] = None
-    ) -> Dict[str, Union[str, int, float]]:
+    ) -> Dict[str, Union[str, int, float, List[RAGContext], None]]:
         """
         Send a message to the vLLM API and get the response.
         
@@ -324,7 +324,6 @@ class ConversationManager:
             "raw_response": raw_response,
             "thoughts": thinking,
             "tokens_generated": result["usage"]["completion_tokens"],
-            "generation_time": 0.0,  # vLLM doesn't provide this in the response
             "total_tokens": self.total_tokens,
             "context": rag_context
         }
@@ -383,26 +382,29 @@ class ConversationManager:
         return None
 
 
-    def print_response(self, response: Dict[str, Union[str, int, float]]) -> str:
+    def print_response(
+        self,
+        response: Dict[str, Union[str, int, float, List[RAGContext], None]],
+    ) -> str:
         """Pretty print the API response."""
         response_str = ""
         response_str += ("\n" + "="*50)
         response_str += ("RESPONSE")
         response_str += ("="*50)
-        response_str += response["response"].strip()
+        response_str += str(response["response"]).strip()
         
         if response["thoughts"]:
             response_str += ("\n" + "="*50)
             response_str += ("THOUGHTS")
             response_str += ("="*50)
-            response_str += (response["thoughts"].strip())
+            response_str += str(response["thoughts"]).strip()
         
         
         if response["context"]:
             response_str += ("\n" + "="*50)
             response_str += ("RAG CONTEXT")
-            response_str += ("="*50) 
-            for ctx in response["context"]:
+            response_str += ("="*50)
+            for ctx in cast(List[RAGContext], response["context"]):
                 response_str += ctx.print_context()
             response_str += ("="*50 + "\n")
         
@@ -411,8 +413,6 @@ class ConversationManager:
         response_str += ("="*50)
         response_str += (f"Tokens generated: {response['tokens_generated']}")
         response_str += (f"Total tokens in conversation: {response['total_tokens']}")
-        if response['generation_time'] > 0:
-            response_str += (f"Generation time: {response['generation_time']:.2f} seconds")
         response_str += ("="*50 + "\n")
         
         return response_str
@@ -454,14 +454,14 @@ def interactive_chat(conv: ConversationManager) -> None:
             response = conv.chat(user_input)
             
             # Print response without thoughts
-            print(f"\n{conv.config.name}:", response["response"].strip())
+            print(f"\n{conv.config.name}:", str(response["response"]).strip())
             
             # Log full conversation including thoughts
             with open(log_file, 'a', encoding='utf-8') as f:
                 f.write(f"\nYou: {user_input}\n")
-                f.write(f"{conv.config.name}: {response['response'].strip()}\n")
+                f.write(f"{conv.config.name}: {str(response['response']).strip()}\n")
                 if response["thoughts"]:
-                    f.write(f"\n[Thoughts]:\n{response['thoughts'].strip()}\n")
+                    f.write(f"\n[Thoughts]:\n{str(response['thoughts']) .strip()}\n")
                 f.write("-"*50 + "\n")
             
         except KeyboardInterrupt:
