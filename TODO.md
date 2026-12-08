@@ -108,6 +108,7 @@ Last reviewed: 2026-12-08
 - [x] Add support for custom documentation sources
 - [x] Implement batch processing for large documentation sets
 - [x] Add support for different embedding models
+- [ ] Add history to the RAG retrieval for potentially better results, look for words like 'they' 'it' that might not be mentioned explicitly
 
 ## 9. Recently Completed
 - [x] Add an interactive PyQt6 desktop GUI
@@ -120,35 +121,9 @@ Last reviewed: 2026-12-08
 - [x] Add CLI and GUI source citations and retrieved-context displays
 - [x] Add source filtering, retrieval thresholds, and source balancing
 
-## Current Priorities
-1. Add retrieval performance benchmarks and baseline reports.
-2. Measure retrieval latency, memory usage, and CPU/GPU utilization.
-3. Benchmark chunk sizes and overlap values, then document the optimal defaults.
-4. Implement optional hybrid semantic/keyword ranking.
-5. Implement query expansion and conversational query rewriting.
-6. Add command history and tab completion to the CLI interactive mode.
-7. Add a response-quality feedback mechanism.
-
-# Notes
-Regarding e5-base-v2
-Do I need to add the prefix "query: " and "passage: " to input texts?
-
-Yes, this is how the model is trained, otherwise you will see a performance degradation.
-
-Here are some rules of thumb:
-
-    Use "query: " and "passage: " correspondingly for asymmetric tasks such as passage retrieval in open QA, ad-hoc information retrieval.
-
-    Use "query: " prefix for symmetric tasks such as semantic similarity, paraphrase retrieval.
-
-    Use "query: " prefix if you want to use embeddings as features, such as linear probing classification, clustering.
-
-# Implementation Notes
-- The system currently uses e5-base-v2 for embeddings generation
-- Context injection is implemented in the ConversationManager class
-- The retrieval system uses cosine similarity for ranking
-- The system supports both interactive and single-query modes
-- Logging is implemented for debugging and monitoring
-- The system handles context truncation and token limits
-
-We could add history to the RAG retrieval for potentially better results, look for words like 'they' 'it' that might not be mentioned explicitly
+## Potential Next Steps
+- Benchmark retrieval performance, including latency, memory, and CPU/GPU usage.
+- Benchmark chunk sizes and overlap; document recommended defaults.
+- Implement optional hybrid semantic/keyword ranking.
+- Add query expansion and conversational query rewriting.
+- Add command history and tab completion to the CLI.
