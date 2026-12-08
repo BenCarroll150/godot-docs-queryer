@@ -8,18 +8,20 @@ import torch.nn.functional as F
 from transformers import AutoTokenizer, AutoModel
 from tqdm import tqdm
 import re
+from app_config import load_app_settings
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+APP_SETTINGS = load_app_settings()
 
 class EmbeddingsGenerator:
     def __init__(self, 
-                 model_name: str = "intfloat/e5-base-v2",
-                 chunks_file: str = "processed_docs/processed_chunks.json",
-                 output_dir: str = "processed_docs",
-                 max_chunk_length: int = 512,
-                 overlap_tokens: int = 25):
+                 model_name: str = APP_SETTINGS.embeddings.model,
+                 chunks_file: str = str(APP_SETTINGS.paths.processed_docs / "processed_chunks.json"),
+                 output_dir: str = str(APP_SETTINGS.paths.processed_docs),
+                 max_chunk_length: int = APP_SETTINGS.embeddings.max_chunk_length,
+                 overlap_tokens: int = APP_SETTINGS.embeddings.overlap_tokens):
         """
         Initialize the embeddings generator.
         Args:
@@ -39,6 +41,7 @@ class EmbeddingsGenerator:
         
         self.chunks_file = Path(chunks_file)
         self.output_dir = Path(output_dir)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         self.embeddings_file = self.output_dir / "chunk_embeddings"
         self.metadata_file = self.output_dir / "chunk_metadata.json"
         self.max_chunk_length = max_chunk_length
@@ -78,8 +81,8 @@ class EmbeddingsGenerator:
             return [f"passage: {base_text}"]
 
         tokens_per_word = 1.5
-        target_words = int(self.target_chunk_length / tokens_per_word)
-        overlap_words = 5
+        target_words = max(1, int(self.target_chunk_length / tokens_per_word))
+        configured_overlap_words = int(self.overlap_tokens / tokens_per_word)
         
         # Split the base text into ~500 token chunks
         split_text: List[str] = []
@@ -88,26 +91,30 @@ class EmbeddingsGenerator:
         i = 0
         trial_text = ""
         while i < len(words):
+            overlap_words = min(configured_overlap_words, target_words - 1)
+
             # Check if we're at the end of the text
             if i + target_words + overlap_words > len(words):
                 trial_text = ' '.join(words[i:])
                 if self.tokenize_length_for_e5(trial_text) > self.target_chunk_length:
-                    # If the last chunk is too long, we need to reduce the target_words
-                    target_words -= 10
-                    if target_words <= 1:
-                        target_words = 1
-                        logger.warning(f"Target words is too small: {target_words}")
+                    if target_words == 1:
+                        raise ValueError(
+                            "Unable to fit a documentation word within the configured "
+                            f"{self.target_chunk_length}-token chunk limit."
+                        )
+                    target_words = max(1, target_words - 10)
                     continue
                 split_text.append(trial_text)
                 break
             # Check if our estimated word count is too long
             trial_text = ' '.join(words[i:i + target_words])
             if self.tokenize_length_for_e5(trial_text) > self.target_chunk_length:
-                # If the current chunk is too long, we need to reduce the target_words
-                target_words -= 10
-                if target_words <= 1:
-                    target_words = 1
-                    logger.warning(f"Target words is too small: {target_words}")
+                if target_words == 1:
+                    raise ValueError(
+                        "Unable to fit a documentation word within the configured "
+                        f"{self.target_chunk_length}-token chunk limit."
+                    )
+                target_words = max(1, target_words - 10)
                 continue
             # If the current chunk is not too long, we can add it to the split_text
             split_text.append(trial_text)
@@ -212,7 +219,7 @@ class EmbeddingsGenerator:
         np.savez(
             self.embeddings_file,
             embeddings=embeddings_array,
-            metadata={
+            metadata=np.array({
                 'embedding_dim': embeddings_array.shape[1],
                 'num_embeddings': len(embeddings_array),
                 'model_name': self.model_name,
@@ -220,7 +227,7 @@ class EmbeddingsGenerator:
                 'target_chunk_length': self.target_chunk_length,
                 'overlap_tokens': self.overlap_tokens,
                 'chunk_mapping': chunk_mapping  # Add the mapping between embeddings and original chunks
-            }
+            }, dtype=object)
         )
         logger.info(f"Saved embeddings to {self.embeddings_file}")
         

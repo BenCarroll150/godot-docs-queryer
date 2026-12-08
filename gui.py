@@ -6,18 +6,22 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QSizeF
 from PyQt6.QtGui import QFont, QTextCursor, QTextBlockFormat
 import logging
-from pathlib import Path
 from datetime import datetime
 from conversation import ConversationManager, RAGContext
 from retrieval_system import RetrievalSystem
 from rich.console import Console
 from rich.markdown import Markdown
 import markdown
+from html import escape as html_escape
+from urllib.parse import quote, urljoin
+from app_config import load_app_settings
+
+APP_SETTINGS = load_app_settings()
 
 class QueryWorker(QThread):
     """Worker thread for processing queries."""
-    finished = pyqtSignal(dict)
-    error = pyqtSignal(str)
+    finished = pyqtSignal(dict, arguments=["result"])
+    error = pyqtSignal(str, arguments=["error"])
 
     def __init__(self, manager, retriever, query, num_results, threshold, balance_sources, source_filter):
         super().__init__()
@@ -216,8 +220,8 @@ class MainWindow(QMainWindow):
         results_layout.setSpacing(8)
         results_layout.addWidget(QLabel("Number of Results:"))
         self.num_results = QSpinBox()
-        self.num_results.setRange(1, 10)
-        self.num_results.setValue(5)
+        self.num_results.setRange(1, max(10, APP_SETTINGS.retrieval.max_results))
+        self.num_results.setValue(APP_SETTINGS.retrieval.max_results)
         results_layout.addWidget(self.num_results)
         settings_layout.addLayout(results_layout)
         
@@ -228,7 +232,7 @@ class MainWindow(QMainWindow):
         self.threshold = QDoubleSpinBox()
         self.threshold.setRange(0.0, 1.0)
         self.threshold.setSingleStep(0.1)
-        self.threshold.setValue(0.7)
+        self.threshold.setValue(APP_SETTINGS.retrieval.similarity_threshold)
         threshold_layout.addWidget(self.threshold)
         settings_layout.addLayout(threshold_layout)
         
@@ -249,7 +253,9 @@ class MainWindow(QMainWindow):
             "Documentation only",
             "Code only"
         ])
-        self.source_balance.setCurrentIndex(0)  # Default to balanced
+        self.source_balance.setCurrentIndex(
+            0 if APP_SETTINGS.retrieval.balance_sources else 1
+        )
         balance_layout.addWidget(self.source_balance)
         settings_layout.addLayout(balance_layout)
         
@@ -304,20 +310,12 @@ class MainWindow(QMainWindow):
         # Initialize retrieval system
         self.retriever = RetrievalSystem()
         
-        # Initialize conversation manager with Godot-specific system prompt
-        system_prompt = " ".join("""You are a helpful assistant that can answer questions about the Godot engine. 
-Use only the context provided to answer the question. If you don't know the answer, or the information 
-is not in the context, say so. You may then use your knowledge of the Godot engine to answer the question.
-If a function is mentioned and the function signature is in your context, provide the full function signature.
-Reference the source of the information in your response. List all sources you used to answer the question.
-Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM godot-docs/ ONWARDS]""".split("\n"))
-        
-        self.manager = ConversationManager(system_prompt=system_prompt)
+        self.manager = ConversationManager()
 
     def setup_logging(self):
         """Set up logging configuration."""
-        log_dir = Path("logs")
-        log_dir.mkdir(exist_ok=True)
+        log_dir = APP_SETTINGS.paths.logs
+        log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / f"godot_docs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
         
         logging.basicConfig(
@@ -378,11 +376,14 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
         welcome_bubble.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         
         # Force layout update
-        welcome_bubble.document().setTextWidth(welcome_bubble.viewport().width())
-        welcome_bubble.document().setPageSize(QSizeF(welcome_bubble.viewport().size()))
+        viewport = welcome_bubble.viewport()
+        document = welcome_bubble.document()
+        if viewport is not None and document is not None:
+            document.setTextWidth(viewport.width())
+            document.setPageSize(QSizeF(viewport.size()))
         
         # Get document height and add padding
-        doc_height = welcome_bubble.document().size().height()
+        doc_height = document.size().height() if document is not None else 0
         padding = 64  # Increased padding for taller bubbles
         welcome_bubble.setMinimumHeight(int(doc_height) + padding)
         welcome_bubble.setMaximumHeight(int(doc_height) + padding)
@@ -455,8 +456,10 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
         # Clear existing context widgets
         while self.context_layout.count():
             item = self.context_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            if item is not None:
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
         
         if response.get('context'):
             for ctx in response['context']:
@@ -502,8 +505,15 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
                 source_type = "📁 Code" if is_code else "📖 Docs"
                 
                 if file_path.startswith("godot-docs"):
-                    source_path = file_path.replace("godot-docs\\", "https://docs.godotengine.org/en/stable/").replace("\\", "/")
-                    source_link = f'<a href="{source_path}" style="color: #0078d4; text-decoration: none;">{ctx.source}</a>'
+                    relative_path = file_path.replace("\\", "/").removeprefix("godot-docs/")
+                    relative_path = relative_path.removeprefix(
+                        f"{APP_SETTINGS.godot_docs.version}/"
+                    )
+                    source_path = urljoin(
+                        APP_SETTINGS.godot_docs.base_url,
+                        quote(relative_path, safe="/"),
+                    )
+                    source_link = f'<a href="{html_escape(source_path, quote=True)}" style="color: #0078d4; text-decoration: none;">{html_escape(ctx.source)}</a>'
                 else:
                     # For code files, just show the path without making it a link
                     source_link = f'<span style="color: #666666;">{ctx.source}</span>'
@@ -519,19 +529,28 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
                 bubble.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
                 
                 # Force layout update
-                bubble.document().setTextWidth(bubble.viewport().width())
-                bubble.document().setPageSize(QSizeF(bubble.viewport().size()))
-                
-                # Get document height and add padding
-                doc_height = bubble.document().size().height()
-                padding = 48  # Account for the QTextBrowser's padding
-                bubble.setMinimumHeight(int(doc_height) + padding)
-                bubble.setMaximumHeight(int(doc_height) + padding)
+                document = bubble.document()
+                viewport = bubble.viewport()
+                if document is not None and viewport is not None:
+                    document.setTextWidth(viewport.width())
+                    document.setPageSize(QSizeF(viewport.size()))
+
+                    # Get document height and add padding
+                    doc_height = document.size().height()
+                    padding = 48  # Account for the QTextBrowser's padding
+                    bubble.setMinimumHeight(int(doc_height) + padding)
+                    bubble.setMaximumHeight(int(doc_height) + padding)
                 
                 # Add to layout
                 self.context_layout.addWidget(bubble)
         else:
-            self.context_display.clear()
+            while self.context_layout.count():
+                item = self.context_layout.takeAt(0)
+                if item is None:
+                    continue
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
             
         # Re-enable input
         self.query_input.setEnabled(True)
@@ -545,8 +564,11 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
         # Clear existing context widgets
         while self.context_layout.count():
             item = self.context_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
         
         # Re-enable input
         self.query_input.setEnabled(True)
@@ -593,11 +615,14 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
         bubble.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         
         # Force layout update
-        bubble.document().setTextWidth(bubble.viewport().width())
-        bubble.document().setPageSize(QSizeF(bubble.viewport().size()))
+        document = bubble.document()
+        viewport = bubble.viewport()
+        if document is not None and viewport is not None:
+            document.setTextWidth(viewport.width())
+            document.setPageSize(QSizeF(viewport.size()))
         
         # Get document height and add padding
-        doc_height = bubble.document().size().height()
+        doc_height = document.size().height() if document is not None else 0
         padding = 64  # Increased padding for taller bubbles
         bubble.setMinimumHeight(int(doc_height) + padding)
         bubble.setMaximumHeight(int(doc_height) + padding)
@@ -617,9 +642,9 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
             self.chat_layout.addWidget(bubble)
 
         # Auto-scroll to bottom
-        QTimer.singleShot(0, lambda: self.chat_scroll.verticalScrollBar().setValue(
-            self.chat_scroll.verticalScrollBar().maximum()
-        ))
+        scrollbar = self.chat_scroll.verticalScrollBar()
+        if scrollbar is not None:
+            QTimer.singleShot(0, lambda: scrollbar.setValue(scrollbar.maximum()))
 
     def clear_conversation(self):
         """Clear the conversation history."""
@@ -628,8 +653,10 @@ Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM 
         # Clear all widgets from the chat layout
         while self.chat_layout.count():
             item = self.chat_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            if item is not None:
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
         
         # Show welcome message
         self.display_welcome_message()

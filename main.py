@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 from conversation import ConversationManager, RAGContext
 from retrieval_system import RetrievalSystem
+from app_config import load_app_settings
 import sys
 import os
 from datetime import datetime
@@ -19,6 +20,7 @@ logging.basicConfig(
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+APP_SETTINGS = load_app_settings()
 
 def setup_argparse() -> argparse.ArgumentParser:
     """Set up command line argument parsing."""
@@ -58,14 +60,17 @@ Examples:
     parser.add_argument(
         "--num-results", "-n",
         type=int,
-        default=5,
-        help="Number of results to retrieve (default: 5)"
+        default=APP_SETTINGS.retrieval.max_results,
+        help=f"Number of results to retrieve (default: {APP_SETTINGS.retrieval.max_results})"
     )
     parser.add_argument(
         "--threshold", "-t",
         type=float,
-        default=0.5,
-        help="Similarity threshold for results (default: 0.5)"
+        default=APP_SETTINGS.retrieval.similarity_threshold,
+        help=(
+            "Similarity threshold for results "
+            f"(default: {APP_SETTINGS.retrieval.similarity_threshold})"
+        )
     )
     parser.add_argument(
         "--verbose", "-v",
@@ -82,8 +87,8 @@ Examples:
 
 def create_log_directory():
     """Create logs directory if it doesn't exist."""
-    log_dir = Path("logs")
-    log_dir.mkdir(exist_ok=True)
+    log_dir = APP_SETTINGS.paths.logs
+    log_dir.mkdir(parents=True, exist_ok=True)
     return log_dir
 
 def setup_logging(args):
@@ -121,14 +126,7 @@ def initialize_systems():
     retriever = RetrievalSystem()
     
     # Initialize conversation manager with Godot-specific system prompt
-    system_prompt = """You are a helpful assistant that can answer questions about the Godot engine. 
-    Use only the context provided to answer the question. If you don't know the answer, or the information 
-    is not in the context, say so. You may then use your knowledge of the Godot engine to answer the question.
-    If a function is mentioned and the function signature is in your context, provide the full function signature.
-    Reference the source of the information in your response. List all sources you used to answer the question.
-    Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM godot-docs/ ONWARDS]"""
-    
-    manager = ConversationManager(system_prompt=system_prompt)
+    manager = ConversationManager()
     
     return manager, retriever
 

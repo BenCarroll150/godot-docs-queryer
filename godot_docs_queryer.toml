@@ -1,0 +1,43 @@
+# Documentation version and language are pinned; changing either can trigger reindexing.
+[godot_docs]
+version = "4.4"
+language = "en"
+local_dir = "godot-docs"
+cache_dir = ".cache/godot-docs"
+download_timeout_seconds = 30.0
+
+# Configure these to match your OpenAI-compatible chat-completions server.
+[chat]
+api_url = "http://localhost:8000/v1/chat/completions"
+model = "JunHowie/Qwen3-8B-GPTQ-Int4"
+tokenizer = "JunHowie/Qwen3-8B-GPTQ-Int4"
+# Optional: set this to an environment variable name; never put the API key here.
+api_key_env = ""
+# You can use {docs_base_url} in the prompt to reference the selected docs release.
+system_prompt = """You are a helpful assistant that can answer questions about the Godot engine.
+Use only the context provided to answer the question. If you don't know the answer, or the information
+is not in the context, say so. You may then use your knowledge of the Godot engine to answer the question.
+If a function is mentioned and the function signature is in your context, provide the full function signature.
+Reference the source of the information in your response. List all sources you used to answer the question.
+Godot documentation is at {docs_base_url}[THE PATH FROM godot-docs/ ONWARDS]"""
+temperature = 0.7
+max_new_tokens = 8192
+max_context_length = 32768
+request_timeout_seconds = 300.0
+
+# Changing the embedding model or chunk settings rebuilds the embedding index.
+[embeddings]
+model = "intfloat/e5-base-v2"
+max_chunk_length = 512
+overlap_tokens = 25
+
+# These initialize the CLI defaults and GUI controls.
+[retrieval]
+max_results = 5
+similarity_threshold = 0.5
+balance_sources = true
+
+# Relative paths are resolved from this configuration file's directory.
+[paths]
+processed_docs = "processed_docs"
+logs = "logs"

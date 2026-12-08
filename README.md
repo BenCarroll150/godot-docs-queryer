@@ -1,6 +1,6 @@
 # Godot Documentation Queryer
 
-Godot Documentation Queryer is a local retrieval-augmented generation (RAG) application for asking questions about the Godot engine. It retrieves relevant passages from the bundled Godot HTML documentation, and it can optionally include GDScript, C#, scene, and resource files from one of your Godot projects.
+Godot Documentation Queryer is a local retrieval-augmented generation (RAG) application for asking questions about the Godot engine. It retrieves relevant passages from a locally indexed Godot HTML documentation release, and it can optionally include GDScript, C#, scene, and resource files from one of your Godot projects.
 
 The project provides a PyQt6 desktop GUI and a command-line interface. Generated answers are produced by an OpenAI-compatible chat-completions API, while document retrieval uses the `intfloat/e5-base-v2` sentence embedding model.
 
@@ -24,19 +24,7 @@ The project provides a PyQt6 desktop GUI and a command-line interface. Generated
 - Sufficient disk space and memory for the Hugging Face embedding model
 - An NVIDIA GPU is optional; PyTorch will use CUDA when available
 
-The default chat server is:
-
-```text
-http://localhost:8000/v1/chat/completions
-```
-
-The default model name is:
-
-```text
-JunHowie/Qwen3-8B-GPTQ-Int4
-```
-
-Both values can be changed in `conversation.py`.
+The default chat server URL, model, and tokenizer are configured in the `[chat]` section of `godot_docs_queryer.toml`.
 
 ## Installation
 
@@ -58,17 +46,41 @@ python -m pip install -e .
 
 The `en_core_web_sm` spaCy model is included as a direct URL dependency in `pyproject.toml`.
 
-Before using the application, start a compatible local chat server and verify that it is listening at the URL configured in `conversation.py`.
+Before using the application, start a compatible local chat server and verify that it is listening at `chat.api_url` in `godot_docs_queryer.toml`.
 
 ## Prepare the Documentation Index
 
-The repository may already contain processed embeddings under `processed_docs/`. If those files are missing or stale, generate them from the bundled `godot-docs/` HTML tree.
+User-editable defaults are in [`godot_docs_queryer.toml`](./godot_docs_queryer.toml). The default Godot release is 4.4. The indexer uses a matching local HTML tree when available; otherwise it downloads and caches the configured language/version from the official documentation website under `.cache/godot-docs/<language>/<version>/`.
+
+The configuration also controls:
+
+| Section | Settings |
+| --- | --- |
+| `godot_docs` | Godot release, documentation language, local docs folder, download cache, download timeout |
+| `chat` | OpenAI-compatible API URL, server model/tokenizer, system prompt, temperature, token limits, request timeout, optional API-key environment variable |
+| `embeddings` | Sentence embedding model and chunk sizing/overlap |
+| `retrieval` | Default result count, similarity threshold, and source balancing |
+| `paths` | Processed index and log directories |
+
+Change `chat.api_url` and `chat.model` to match your chat server. `chat.tokenizer` can differ from the server model when the server's model name is not a Hugging Face tokenizer ID. To use authentication, set `chat.api_key_env` to an environment-variable name and put the key in that environment variable—not in the TOML file. The system prompt supports `{docs_base_url}`, which is filled from the selected documentation version. `embeddings.overlap_tokens` is converted to an approximate word overlap when chunks are split. Retrieval defaults also initialize the CLI and GUI controls.
+
+Paths in the configuration are relative to the configuration file. Restart the application after changing settings.
 
 To index the documentation only:
 
 ```powershell
 python setup_code_rag.py --docs-only
 ```
+
+To download the configured version again and rebuild its index:
+
+```powershell
+python setup_code_rag.py --docs-only --refresh-docs
+```
+
+Change `godot_docs.version` in `godot_docs_queryer.toml` to index another released version. The version is also used in documentation source links. `--force` reprocesses the available local/cache files; `--refresh-docs` fetches the latest website content for the configured release first.
+
+The setup script detects changes to the documentation release/language/local directory or embedding model/chunk settings and rebuilds the index accordingly.
 
 To add a Godot project to the same index:
 
@@ -78,9 +90,9 @@ python setup_code_rag.py --project-dir "C:\path\to\your\godot-project"
 
 The setup script:
 
-- Processes HTML documentation from `godot-docs/`
+- Processes HTML documentation from the configured version's local/cache directory
 - Processes GDScript (`*.gd`), C# (`*.cs`), and scene (`*.tscn`) files
-- Writes chunks and metadata to `processed_docs/`
+- Writes chunks and metadata to the configured processed-data directory (default `processed_docs/`)
 - Generates embeddings with the E5 model
 - Uses `--force` to reprocess existing data
 
@@ -149,10 +161,10 @@ CLI options:
 | --- | --- | --- |
 | `-i`, `--interactive` | Run interactive mode | Used when `--query` is omitted |
 | `-q`, `--query TEXT` | Answer one query and exit | None |
-| `-n`, `--num-results INTEGER` | Maximum number of retrieval results | `5` |
-| `-t`, `--threshold FLOAT` | Minimum cosine-similarity score | `0.5` |
+| `-n`, `--num-results INTEGER` | Maximum number of retrieval results | Configured in TOML (default `5`) |
+| `-t`, `--threshold FLOAT` | Minimum cosine-similarity score | Configured in TOML (default `0.5`) |
 | `-v`, `--verbose` | Enable detailed output and console logging | Disabled |
-| `--log-file PATH` | Write logs to a custom path | `logs/conversation_<timestamp>.log` |
+| `--log-file PATH` | Write logs to a custom path | `<configured logs directory>/conversation_<timestamp>.log` |
 
 Interactive commands are `help`, `clear`, `verbose`, `exit`, and `quit`.
 
@@ -185,34 +197,22 @@ main.py                    CLI entry point
 gui.py                     PyQt6 desktop entry point
 conversation.py            Conversation history and chat-completions client
 retrieval_system.py        Embedding search and source filtering
+app_config.py              TOML configuration loading and validation
+godot_docs_queryer.toml    User-editable application settings
 docs_processor.py          HTML and Godot source chunk processing
 embeddings_generator.py    E5 embedding generation
 setup_code_rag.py          Initial documentation and code indexing
 update_code_embeddings.py  Incremental code-index updates
 godot-docs/                Bundled Godot HTML documentation
-processed_docs/            Generated chunks, metadata, and embeddings
-logs/                      Conversation and GUI log files
+processed_docs/            Default location for generated chunks and embeddings
+logs/                      Default location for conversation and GUI logs
 CODE_RAG_SETUP.md          Detailed Godot project indexing guide
 test_context_injection.py  RAG context injection test
 ```
 
 ## Configuration
 
-The retrieval model and indexed files are configured in `retrieval_system.py`:
-
-- Embedding model: `intfloat/e5-base-v2`
-- Embeddings: `processed_docs/chunk_embeddings.npz`
-- Metadata: `processed_docs/chunk_metadata.json`
-
-The chat API and generation settings are configured in `conversation.py`:
-
-- API URL: `http://localhost:8000/v1/chat/completions`
-- Model: `JunHowie/Qwen3-8B-GPTQ-Int4`
-- Temperature
-- Maximum response tokens
-- Maximum context length
-
-> Note: Update the model name consistently with the model loaded by your local chat server.
+Edit `godot_docs_queryer.toml` to change the chat endpoint/model, system prompt, response generation limits, embedding model/chunk settings, retrieval defaults, Godot documentation release/language, or data/log directories. Values are validated at startup, and relative paths are resolved from the TOML file. Restart the GUI/CLI after editing the file.
 
 ## Example Queries
 
@@ -230,8 +230,8 @@ The chat API and generation settings are configured in `conversation.py`:
 
 - Confirm that the local chat server is running.
 - Confirm the server exposes `POST /v1/chat/completions`.
-- Verify `DEFAULT_API_URL` and `DEFAULT_MODEL` in `conversation.py`.
-- Check `logs/` for API or application errors.
+- Verify `chat.api_url` and `chat.model` in `godot_docs_queryer.toml`.
+- Check the configured logs directory (default `logs/`) for API or application errors.
 
 ### Retrieval files are missing
 

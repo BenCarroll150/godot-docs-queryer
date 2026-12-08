@@ -6,13 +6,7 @@ import re
 
 def test_context_injection():
     # Initialize conversation manager and retrieval system
-    manager = ConversationManager(
-        system_prompt="""You are a helpful assistant that can answer most questions about the Godot engine. Use only the context provided to answer the question.
-        If you don't know the answer, or the information is not in the context, say so. You may then use your knowledge of the Godot engine to answer the question.
-        If a function is mentioned and the function signature is in your context, provide the full function signature.
-        Reference the source of the information in your response. List all sources you used to answer the question. Godot documentation is at https://docs.godotengine.org/en/stable/[THE PATH FROM godot-docs/ ONWARDS]
-        """,
-    )
+    manager = ConversationManager()
     retriever = RetrievalSystem()
     
     # Test queries

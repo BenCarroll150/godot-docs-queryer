@@ -7,13 +7,20 @@ from bs4 import BeautifulSoup, Tag
 from multiprocessing import Pool, cpu_count
 from functools import partial
 import re
+from app_config import load_app_settings
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+APP_SETTINGS = load_app_settings()
 
 class GodotDocsProcessor:
-    def __init__(self, docs_dir: str = "godot-docs", output_dir: str = "processed_docs", code_dir: Optional[str] = None):
+    def __init__(
+        self,
+        docs_dir: str = str(APP_SETTINGS.godot_docs.local_dir),
+        output_dir: str = str(APP_SETTINGS.paths.processed_docs),
+        code_dir: Optional[str] = None,
+    ):
         """
         Initialize the Godot documentation processor for HTML files and optionally code files.
         Args:
@@ -24,7 +31,7 @@ class GodotDocsProcessor:
         self.docs_dir = Path(docs_dir)
         self.output_dir = Path(output_dir)
         self.code_dir = Path(code_dir) if code_dir else None
-        self.output_dir.mkdir(exist_ok=True)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         self.chunks_file = self.output_dir / "processed_chunks.json"
 
     def clean_text(self, text: str) -> str:
@@ -72,7 +79,7 @@ class GodotDocsProcessor:
                         chunks.append({
                             "heading": self.clean_text(current_heading) if current_heading else "",
                             "content": "\n".join(current_chunk),
-                            "source": str(html_file),
+                            "source": f"godot-docs/{html_file.relative_to(self.docs_dir).as_posix()}",
                             "type": "documentation"
                         })
                         current_chunk = []
@@ -85,7 +92,7 @@ class GodotDocsProcessor:
                 chunks.append({
                     "heading": self.clean_text(current_heading) if current_heading else "",
                     "content": "\n".join(current_chunk),
-                    "source": str(html_file),
+                    "source": f"godot-docs/{html_file.relative_to(self.docs_dir).as_posix()}",
                     "type": "documentation"
                 })
             logger.info(f"Processed {html_file} - {len(chunks)} chunks")

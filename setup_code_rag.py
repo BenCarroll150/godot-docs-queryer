@@ -6,11 +6,14 @@ This script helps you configure and process your Godot project files.
 
 import os
 import sys
+import json
 from pathlib import Path
 import argparse
 import logging
 from docs_processor import GodotDocsProcessor
 from embeddings_generator import EmbeddingsGenerator
+from app_config import load_app_settings
+from godot_docs_source import resolve_docs_dir
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
@@ -49,15 +52,25 @@ def main():
     parser.add_argument("--search-dir", type=str, default=".", help="Directory to search for Godot projects")
     parser.add_argument("--docs-only", action="store_true", help="Only process documentation (no code)")
     parser.add_argument("--force", action="store_true", help="Force reprocessing even if files exist")
+    parser.add_argument(
+        "--refresh-docs",
+        action="store_true",
+        help="Download the configured Godot docs version and rebuild its index",
+    )
     
     args = parser.parse_args()
     
     print("🎮 Godot Code RAG Setup")
     print("=" * 50)
     
+    app_settings = load_app_settings()
+    docs_config = app_settings.godot_docs
+
     # Determine project directory
     project_dir = None
-    if args.project_dir:
+    if args.docs_only:
+        pass
+    elif args.project_dir:
         project_dir = Path(args.project_dir)
         if not project_dir.exists():
             logger.error(f"Project directory doesn't exist: {project_dir}")
@@ -98,24 +111,62 @@ def main():
                     return 1
     
     # Analyze the selected project
-    print(f"\n📊 Analyzing project: {project_dir}")
-    stats = analyze_project(project_dir)
-    print(f"   📝 GDScript files: {stats['gdscript']}")
-    print(f"   🔷 C# files: {stats['csharp']}")
-    print(f"   🎬 Scene files: {stats['scenes']}")
-    print(f"   📁 Total code files: {stats['total']}")
+    stats = {"gdscript": 0, "csharp": 0, "scenes": 0, "total": 0}
+    if project_dir:
+        print(f"\n📊 Analyzing project: {project_dir}")
+        stats = analyze_project(project_dir)
+        print(f"   📝 GDScript files: {stats['gdscript']}")
+        print(f"   🔷 C# files: {stats['csharp']}")
+        print(f"   🎬 Scene files: {stats['scenes']}")
+        print(f"   📁 Total code files: {stats['total']}")
     
     if stats['total'] == 0 and not args.docs_only:
         print("⚠️  No code files found. Will process documentation only.")
         args.docs_only = True
     
     # Check existing files
-    processed_chunks = Path("processed_docs/processed_chunks.json")
-    chunk_embeddings = Path("processed_docs/chunk_embeddings.npz")
-    chunk_metadata = Path("processed_docs/chunk_metadata.json")
-    
-    needs_processing = args.force or not processed_chunks.exists()
-    needs_embeddings = args.force or not chunk_embeddings.exists() or not chunk_metadata.exists()
+    processed_dir = app_settings.paths.processed_docs
+    processed_chunks = processed_dir / "processed_chunks.json"
+    chunk_embeddings = processed_dir / "chunk_embeddings.npz"
+    chunk_metadata = processed_dir / "chunk_metadata.json"
+    index_config_file = processed_dir / "index_config.json"
+    index_config = {
+        "documentation": {
+            "version": docs_config.version,
+            "language": docs_config.language,
+            "local_dir": str(docs_config.local_dir),
+        },
+        "embeddings": {
+            "model": app_settings.embeddings.model,
+            "max_chunk_length": app_settings.embeddings.max_chunk_length,
+            "overlap_tokens": app_settings.embeddings.overlap_tokens,
+        },
+    }
+    try:
+        indexed_config = json.loads(index_config_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        indexed_config = None
+    if not isinstance(indexed_config, dict):
+        indexed_config = {}
+    documentation_changed = (
+        indexed_config.get("documentation") != index_config["documentation"]
+    )
+    embeddings_changed = indexed_config.get("embeddings") != index_config["embeddings"]
+    needs_processing = (
+        args.force
+        or args.refresh_docs
+        or documentation_changed
+        or not processed_chunks.exists()
+    )
+    needs_embeddings = (
+        args.force
+        or args.refresh_docs
+        or documentation_changed
+        or embeddings_changed
+        or needs_processing
+        or not chunk_embeddings.exists()
+        or not chunk_metadata.exists()
+    )
     
     if not needs_processing and not needs_embeddings:
         print("\n✅ All files are up to date. Use --force to reprocess.")
@@ -126,10 +177,18 @@ def main():
         print(f"\n🔄 Processing {'documentation only' if args.docs_only else 'documentation and code'}...")
         
         try:
+            docs_dir = resolve_docs_dir(docs_config, refresh=args.refresh_docs)
             if args.docs_only:
-                processor = GodotDocsProcessor()
+                processor = GodotDocsProcessor(
+                    docs_dir=str(docs_dir),
+                    output_dir=str(processed_dir),
+                )
             else:
-                processor = GodotDocsProcessor(code_dir=str(project_dir))
+                processor = GodotDocsProcessor(
+                    docs_dir=str(docs_dir),
+                    output_dir=str(processed_dir),
+                    code_dir=str(project_dir),
+                )
             
             processor.process_all_docs()
             print("✅ Document processing completed!")
@@ -143,16 +202,27 @@ def main():
         print("\n🧠 Generating embeddings...")
         
         try:
-            generator = EmbeddingsGenerator()
+            generator = EmbeddingsGenerator(
+                chunks_file=str(processed_chunks),
+                output_dir=str(processed_dir),
+                model_name=app_settings.embeddings.model,
+                max_chunk_length=app_settings.embeddings.max_chunk_length,
+                overlap_tokens=app_settings.embeddings.overlap_tokens,
+            )
             generator.generate_embeddings()
             print("✅ Embedding generation completed!")
             
         except Exception as e:
             logger.error(f"Error during embedding generation: {e}")
             return 1
+
+    if needs_processing or needs_embeddings:
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        index_config_file.write_text(json.dumps(index_config, indent=2), encoding="utf-8")
     
     print(f"\n🎉 Setup complete!")
-    print(f"   📂 Project analyzed: {project_dir}")
+    if project_dir:
+        print(f"   📂 Project analyzed: {project_dir}")
     print(f"   📊 Code files processed: {stats['total']}")
     print(f"   🤖 Ready for RAG queries!")
     print(f"\n💡 You can now run your GUI and ask questions about:")

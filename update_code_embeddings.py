@@ -4,7 +4,6 @@ Incremental update script for code embeddings.
 Only processes changed files instead of regenerating everything.
 """
 
-import os
 import json
 import hashlib
 import numpy as np
@@ -14,16 +13,18 @@ import logging
 from datetime import datetime
 from docs_processor import GodotDocsProcessor
 from embeddings_generator import EmbeddingsGenerator
+from app_config import load_app_settings
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
+APP_SETTINGS = load_app_settings()
 
 class IncrementalEmbeddingsUpdater:
     def __init__(self, 
                  project_dir: str,
-                 processed_dir: str = "processed_docs",
-                 hash_file: str = "processed_docs/file_hashes.json"):
+                 processed_dir: str = str(APP_SETTINGS.paths.processed_docs),
+                 hash_file: str = str(APP_SETTINGS.paths.processed_docs / "file_hashes.json")):
         self.project_dir = Path(project_dir)
         self.processed_dir = Path(processed_dir)
         self.hash_file = Path(hash_file)
@@ -48,7 +49,7 @@ class IncrementalEmbeddingsUpdater:
     
     def save_hashes(self):
         """Save current file hashes."""
-        self.hash_file.parent.mkdir(exist_ok=True)
+        self.hash_file.parent.mkdir(parents=True, exist_ok=True)
         with open(self.hash_file, 'w') as f:
             json.dump(self.current_hashes, f, indent=2)
         logger.info(f"Saved {len(self.current_hashes)} file hashes")
@@ -158,7 +159,10 @@ class IncrementalEmbeddingsUpdater:
         existing_embeddings = embeddings_data['embeddings']
         
         # Process updated files
-        processor = GodotDocsProcessor(code_dir=str(self.project_dir))
+        processor = GodotDocsProcessor(
+            output_dir=str(self.processed_dir),
+            code_dir=str(self.project_dir),
+        )
         updated_chunks = processor.process_code_files(list(files_to_update))
         
         # Remove old chunks for these files
@@ -180,10 +184,14 @@ class IncrementalEmbeddingsUpdater:
         filtered_chunks.extend(updated_chunks)
         
         # Generate embeddings for new chunks only
-        generator = EmbeddingsGenerator(chunks_file="temp_chunks.json")
-        
-        # Save temporary chunks file
-        with open("temp_chunks.json", 'w') as f:
+        temp_chunks_file = self.processed_dir / "temp_chunks.json"
+        self.processed_dir.mkdir(parents=True, exist_ok=True)
+        generator = EmbeddingsGenerator(
+            chunks_file=str(temp_chunks_file),
+            output_dir=str(self.processed_dir),
+        )
+
+        with open(temp_chunks_file, 'w') as f:
             json.dump(updated_chunks, f, indent=2)
         
         # Generate embeddings for new chunks
@@ -219,7 +227,7 @@ class IncrementalEmbeddingsUpdater:
             json.dump(combined_metadata, f, indent=2)
         
         # Clean up temporary file
-        os.remove("temp_chunks.json")
+        temp_chunks_file.unlink()
         
         logger.info(f"Updated embeddings: {len(combined_embeddings)} total chunks")
     
@@ -228,10 +236,16 @@ class IncrementalEmbeddingsUpdater:
         logger.info("Performing full rebuild of embeddings...")
         
         # Use the existing setup
-        processor = GodotDocsProcessor(code_dir=str(self.project_dir))
+        processor = GodotDocsProcessor(
+            output_dir=str(self.processed_dir),
+            code_dir=str(self.project_dir),
+        )
         processor.process_documents()
         
-        generator = EmbeddingsGenerator()
+        generator = EmbeddingsGenerator(
+            chunks_file=str(self.processed_dir / "processed_chunks.json"),
+            output_dir=str(self.processed_dir),
+        )
         generator.generate_embeddings()
         
         # Update hashes after successful rebuild

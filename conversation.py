@@ -6,11 +6,17 @@ import requests
 import re
 from transformers import AutoTokenizer
 import os
+from app_config import load_app_settings
 
 
-DEFAULT_MODEL: str = "JunHowie/Qwen3-8B-GPTQ-Int4"
-DEFAULT_SYSTEM_PROMPT: str = "You are a helpful, friendly, and knowledgeable AI assistant."
-DEFAULT_API_URL: str = "http://localhost:8000/v1/chat/completions"
+APP_SETTINGS = load_app_settings()
+DEFAULT_MODEL: str = APP_SETTINGS.chat.model
+DEFAULT_SYSTEM_PROMPT: str = APP_SETTINGS.chat.system_prompt_for(
+    APP_SETTINGS.godot_docs.base_url
+)
+DEFAULT_API_URL: str = APP_SETTINGS.chat.api_url
+DEFAULT_TOKENIZER: str = APP_SETTINGS.chat.tokenizer
+DEFAULT_API_KEY_ENV: str = APP_SETTINGS.chat.api_key_env
 
 @dataclass
 class Message:
@@ -39,9 +45,12 @@ class ConversationConfig:
     max_history: int = 100
     api_url: str = DEFAULT_API_URL
     model_name: str = DEFAULT_MODEL
-    temperature: float = 0.7
-    max_new_tokens: int = 8192
-    max_context_length: int = 32768
+    tokenizer_name: str = DEFAULT_TOKENIZER
+    api_key_env: str = DEFAULT_API_KEY_ENV
+    temperature: float = APP_SETTINGS.chat.temperature
+    max_new_tokens: int = APP_SETTINGS.chat.max_new_tokens
+    max_context_length: int = APP_SETTINGS.chat.max_context_length
+    request_timeout_seconds: float = APP_SETTINGS.chat.request_timeout_seconds
     rag_contexts: Optional[List[RAGContext]] = None
 
 
@@ -76,10 +85,12 @@ class ConversationManager:
         max_history: int = 100,
         api_url: str = DEFAULT_API_URL,
         model_name: str = DEFAULT_MODEL,
-        temperature: float = 0.7,
-        max_new_tokens: int = 8192,
-        max_context_length: int = 32768,
-        rag_contexts: Optional[List[RAGContext]] = None
+        temperature: float = APP_SETTINGS.chat.temperature,
+        max_new_tokens: int = APP_SETTINGS.chat.max_new_tokens,
+        max_context_length: int = APP_SETTINGS.chat.max_context_length,
+        rag_contexts: Optional[List[RAGContext]] = None,
+        tokenizer_name: str = DEFAULT_TOKENIZER,
+        api_key_env: str = DEFAULT_API_KEY_ENV,
     ):
         """
         Initialize the conversation manager.
@@ -102,6 +113,8 @@ class ConversationManager:
                 max_history=max_history,
                 api_url=api_url,
                 model_name=model_name,
+                tokenizer_name=tokenizer_name,
+                api_key_env=api_key_env,
                 temperature=temperature,
                 max_new_tokens=max_new_tokens,
                 max_context_length=max_context_length,
@@ -111,7 +124,7 @@ class ConversationManager:
         self.config = config
         self.messages: List[Message] = []
         self.total_tokens: int = 0
-        self.tokenizer = AutoTokenizer.from_pretrained(config.model_name, use_fast=True)
+        self.tokenizer = AutoTokenizer.from_pretrained(config.tokenizer_name, use_fast=True)
         self._add_system_message()
     
     def _parse_thinking(self, text: str) -> Tuple[str, Optional[str]]:
@@ -279,6 +292,14 @@ class ConversationManager:
         Returns:
             Dictionary containing the API response
         """
+        api_key = None
+        if self.config.api_key_env:
+            api_key = os.environ.get(self.config.api_key_env)
+            if not api_key:
+                raise RuntimeError(
+                    f"API key environment variable '{self.config.api_key_env}' is not set."
+                )
+
         # Add user message to history
         self.add_user_message(message)
         
@@ -303,7 +324,14 @@ class ConversationManager:
         
         # Send request to API
         headers = {"Content-Type": "application/json"}
-        response = requests.post(self.config.api_url, headers=headers, json=payload)
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        response = requests.post(
+            self.config.api_url,
+            headers=headers,
+            json=payload,
+            timeout=self.config.request_timeout_seconds,
+        )
         response.raise_for_status()
         
         result = response.json()
@@ -425,7 +453,9 @@ def interactive_chat(conv: ConversationManager) -> None:
     
     # Create log file with timestamp
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_file = os.path.join("logs", f"conversation_{timestamp}.log")
+    log_dir = APP_SETTINGS.paths.logs
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = os.path.join(str(log_dir), f"conversation_{timestamp}.log")
     
     with open(log_file, 'w', encoding='utf-8') as f:
         f.write(f"Conversation started at {datetime.now().isoformat()}\n")

@@ -5,18 +5,20 @@ from typing import List, Dict, Optional, Tuple, Union
 import logging
 import torch
 from transformers import AutoTokenizer, AutoModel
+from app_config import load_app_settings
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+APP_SETTINGS = load_app_settings()
 
 class RetrievalSystem:
     def __init__(self, 
-                 model_name: str = "intfloat/e5-base-v2",
-                 embeddings_file: str = "processed_docs/chunk_embeddings.npz",
-                 metadata_file: str = "processed_docs/chunk_metadata.json",
-                 max_results: int = 5,
-                 similarity_threshold: float = 0.5):
+                 model_name: str = APP_SETTINGS.embeddings.model,
+                 embeddings_file: str = str(APP_SETTINGS.paths.processed_docs / "chunk_embeddings.npz"),
+                 metadata_file: str = str(APP_SETTINGS.paths.processed_docs / "chunk_metadata.json"),
+                 max_results: int = APP_SETTINGS.retrieval.max_results,
+                 similarity_threshold: float = APP_SETTINGS.retrieval.similarity_threshold):
         """
         Initialize the retrieval system.
         Args:
@@ -47,6 +49,42 @@ class RetrievalSystem:
         # Load embeddings
         embeddings_data = np.load(self.embeddings_file, allow_pickle=True)
         self.embeddings = embeddings_data['embeddings']
+
+        if "metadata" not in embeddings_data.files:
+            raise ValueError(
+                "The embedding index has no configuration metadata. "
+                "Rebuild it with `python setup_code_rag.py --force`."
+            )
+        index_config = embeddings_data["metadata"]
+        if isinstance(index_config, np.ndarray) and index_config.shape == ():
+            index_config = index_config.item()
+        if not isinstance(index_config, dict):
+            raise ValueError(
+                "The embedding index configuration metadata is invalid. "
+                "Rebuild it with `python setup_code_rag.py --force`."
+            )
+
+        expected_config = {
+            "model_name": self.model_name,
+            "max_chunk_length": APP_SETTINGS.embeddings.max_chunk_length,
+            "overlap_tokens": APP_SETTINGS.embeddings.overlap_tokens,
+        }
+        mismatches = {
+            key: (index_config.get(key), expected)
+            for key, expected in expected_config.items()
+            if index_config.get(key) != expected
+        }
+        if mismatches:
+            mismatch_details = ", ".join(
+                f"{key}: index={actual!r}, config={expected!r}"
+                for key, (actual, expected) in mismatches.items()
+            )
+            raise ValueError(
+                f"The embedding index does not match the current configuration "
+                f"({mismatch_details}). Rebuild it with "
+                "`python setup_code_rag.py --force`."
+            )
+
         logger.info(f"Loaded {len(self.embeddings)} embeddings")
         logger.info(f"Embedding dimension: {self.embeddings.shape[1]}")
         
@@ -71,7 +109,7 @@ class RetrievalSystem:
             formatted_query,
             padding=True,
             truncation=True,
-            max_length=512,
+            max_length=APP_SETTINGS.embeddings.max_chunk_length,
             return_tensors="pt"
         )
         
@@ -108,8 +146,14 @@ class RetrievalSystem:
         similarities = np.dot(doc_norm, query_norm.T).flatten()
         return similarities
     
-    def retrieve(self, query: str, max_results: int = 5, similarity_threshold: float = 0.5, 
-                 balance_sources: bool = True, source_filter: str = "all") -> List[Dict]:
+    def retrieve(
+        self,
+        query: str,
+        max_results: int = APP_SETTINGS.retrieval.max_results,
+        similarity_threshold: float = APP_SETTINGS.retrieval.similarity_threshold,
+        balance_sources: bool = APP_SETTINGS.retrieval.balance_sources,
+        source_filter: str = "all",
+    ) -> List[Dict]:
         """
         Retrieve relevant documents for a query.
         Args:
