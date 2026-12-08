@@ -10,4 +10,5 @@ wheels/
 .venv
 
 godot-docs/
+processed_docs/
 logs/
