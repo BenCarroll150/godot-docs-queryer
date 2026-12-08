@@ -213,6 +213,9 @@ class EmbeddingsGenerator:
                 embeddings.extend(batch_embeddings)
         
         # Convert to numpy array - ensure all embeddings have the same shape
+        if not embeddings:
+            logger.warning("No embeddable text chunks found.")
+            return
         embeddings_array = np.vstack(embeddings)
         
         # Save embeddings with metadata

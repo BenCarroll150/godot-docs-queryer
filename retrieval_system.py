@@ -1,5 +1,6 @@
 import numpy as np
 import json
+import math
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple, Union
 import logging
@@ -49,6 +50,11 @@ class RetrievalSystem:
         # Load embeddings
         embeddings_data = np.load(self.embeddings_file, allow_pickle=True)
         self.embeddings = embeddings_data['embeddings']
+        if self.embeddings.ndim != 2 or self.embeddings.shape[0] == 0:
+            raise ValueError(
+                "The embedding index contains no valid embeddings. "
+                "Rebuild it with `python setup_code_rag.py --force`."
+            )
 
         if "metadata" not in embeddings_data.files:
             raise ValueError(
@@ -91,6 +97,16 @@ class RetrievalSystem:
         # Load metadata
         with open(self.metadata_file, 'r', encoding='utf-8') as f:
             self.chunk_metadata = json.load(f)
+        if not isinstance(self.chunk_metadata, list):
+            raise ValueError(
+                "The chunk metadata index is invalid. "
+                "Rebuild it with `python setup_code_rag.py --force`."
+            )
+        if len(self.chunk_metadata) != len(self.embeddings):
+            raise ValueError(
+                "The embedding and metadata indexes have inconsistent entry counts. "
+                "Rebuild it with `python setup_code_rag.py --force`."
+            )
         logger.info(f"Number of chunk metadata entries: {len(self.chunk_metadata)}")
     
     def generate_query_embedding(self, query: str) -> np.ndarray:
@@ -127,6 +143,15 @@ class RetrievalSystem:
             query_embedding = torch.sum(token_embeddings * input_mask_expanded, 1) / torch.clamp(input_mask_expanded.sum(1), min=1e-9)
         
         return query_embedding.cpu().numpy()
+
+    @staticmethod
+    def _is_code_chunk(chunk_metadata: Dict) -> bool:
+        source = str(chunk_metadata.get("source", "")).lower()
+        chunk_type = str(chunk_metadata.get("type", "")).lower()
+        return (
+            source.endswith((".gd", ".cs", ".tscn", ".tres"))
+            or chunk_type.startswith("code_")
+        )
     
     def compute_similarity(self, query_embedding: np.ndarray) -> np.ndarray:
         """
@@ -137,13 +162,23 @@ class RetrievalSystem:
             Array of similarity scores
         """
         # Normalize embeddings
-        query_norm = query_embedding / np.linalg.norm(query_embedding)
+        query_embedding = np.asarray(query_embedding).reshape(-1)
+        if query_embedding.size == 0:
+            raise ValueError("Query embedding is empty.")
+        query_norm = np.linalg.norm(query_embedding)
+        if not np.isfinite(query_norm) or query_norm == 0:
+            raise ValueError("Query embedding has no usable magnitude.")
+        query_unit = query_embedding / query_norm
         doc_norms = np.linalg.norm(self.embeddings, axis=1)
         doc_norms[doc_norms == 0] = 1  # Avoid division by zero
         doc_norm = self.embeddings / doc_norms[:, np.newaxis]
+        if doc_norm.shape[1] != query_unit.shape[0]:
+            raise ValueError(
+                "Query embedding dimension does not match the embedding index."
+            )
         
         # Compute cosine similarity
-        similarities = np.dot(doc_norm, query_norm.T).flatten()
+        similarities = np.dot(doc_norm, query_unit).flatten()
         return similarities
     
     def retrieve(
@@ -165,6 +200,12 @@ class RetrievalSystem:
         Returns:
             List of dictionaries containing the retrieved documents
         """
+        if source_filter not in {"all", "docs", "code"}:
+            raise ValueError("source_filter must be 'all', 'docs', or 'code'.")
+        if max_results < 1:
+            raise ValueError("max_results must be positive.")
+        if not math.isfinite(similarity_threshold) or not 0 <= similarity_threshold <= 1:
+            raise ValueError("similarity_threshold must be between 0 and 1.")
         # Get query embedding
         query_embedding = self.generate_query_embedding(query)
         
@@ -197,7 +238,7 @@ class RetrievalSystem:
                     
                     # Classify as code or documentation
                     source = chunk_meta.get("source", "")
-                    is_code = any(source.endswith(ext) for ext in ['.gd', '.cs', '.tscn']) or chunk_meta.get("type", "").startswith("code_")
+                    is_code = self._is_code_chunk(chunk_meta)
                     
                     if is_code:
                         code_results.append(result)
@@ -244,9 +285,9 @@ class RetrievalSystem:
                     chunk_type = chunk_meta.get("type", "")
                     
                     # Apply source filter
-                    if source_filter == "docs" and (any(source.endswith(ext) for ext in ['.gd', '.cs', '.tscn']) or chunk_type.startswith("code_")):
+                    if source_filter == "docs" and self._is_code_chunk(chunk_meta):
                         continue
-                    elif source_filter == "code" and not (any(source.endswith(ext) for ext in ['.gd', '.cs', '.tscn']) or chunk_type.startswith("code_")):
+                    elif source_filter == "code" and not self._is_code_chunk(chunk_meta):
                         continue
                     
                     results.append({

@@ -135,101 +135,12 @@ class IncrementalEmbeddingsUpdater:
         self.save_hashes()
     
     def incremental_rebuild(self, files_to_update: Set[str]):
-        """Rebuild embeddings for specific files."""
-        logger.info(f"Incrementally updating embeddings for {len(files_to_update)} files")
-        
-        # Load existing chunks and metadata
-        chunks_file = self.processed_dir / "processed_chunks.json"
-        metadata_file = self.processed_dir / "chunk_metadata.json"
-        embeddings_file = self.processed_dir / "chunk_embeddings.npz"
-        
-        if not all(f.exists() for f in [chunks_file, metadata_file, embeddings_file]):
-            logger.warning("Missing embedding files, doing full rebuild...")
-            self.full_rebuild()
-            return
-        
-        # Load existing data
-        with open(chunks_file, 'r') as f:
-            existing_chunks = json.load(f)
-        
-        with open(metadata_file, 'r') as f:
-            existing_metadata = json.load(f)
-        
-        embeddings_data = np.load(embeddings_file)
-        existing_embeddings = embeddings_data['embeddings']
-        
-        # Process updated files
-        processor = GodotDocsProcessor(
-            output_dir=str(self.processed_dir),
-            code_dir=str(self.project_dir),
+        """Rebuild safely for a consistent chunk-to-embedding mapping."""
+        logger.info(
+            "Incremental rebuild requested for %d files; rebuilding the local index safely",
+            len(files_to_update),
         )
-        updated_chunks = processor.process_code_files(list(files_to_update))
-        
-        # Remove old chunks for these files
-        files_to_update_set = set(files_to_update)
-        filtered_chunks = []
-        filtered_metadata = []
-        keep_indices = []
-        
-        for i, chunk in enumerate(existing_chunks):
-            source = chunk.get('source', '')
-            # Keep chunks that are not from the updated files
-            if source not in files_to_update_set:
-                filtered_chunks.append(chunk)
-                if i < len(existing_metadata):
-                    filtered_metadata.append(existing_metadata[i])
-                    keep_indices.append(i)
-        
-        # Add new chunks
-        filtered_chunks.extend(updated_chunks)
-        
-        # Generate embeddings for new chunks only
-        temp_chunks_file = self.processed_dir / "temp_chunks.json"
-        self.processed_dir.mkdir(parents=True, exist_ok=True)
-        generator = EmbeddingsGenerator(
-            chunks_file=str(temp_chunks_file),
-            output_dir=str(self.processed_dir),
-        )
-
-        with open(temp_chunks_file, 'w') as f:
-            json.dump(updated_chunks, f, indent=2)
-        
-        # Generate embeddings for new chunks
-        generator.generate_embeddings()
-        
-        # Load new embeddings and metadata
-        new_embeddings_data = np.load(self.processed_dir / "chunk_embeddings.npz")
-        new_embeddings = new_embeddings_data['embeddings']
-        
-        with open(metadata_file, 'r') as f:
-            new_metadata = json.load(f)
-        
-        # Combine old and new embeddings
-        if keep_indices:
-            old_embeddings = existing_embeddings[keep_indices]
-            combined_embeddings = np.vstack([old_embeddings, new_embeddings])
-        else:
-            combined_embeddings = new_embeddings
-        
-        combined_metadata = filtered_metadata + new_metadata
-        
-        # Save combined results
-        np.savez(
-            embeddings_file,
-            embeddings=combined_embeddings,
-            metadata=new_embeddings_data['metadata']
-        )
-        
-        with open(chunks_file, 'w') as f:
-            json.dump(filtered_chunks, f, indent=2)
-        
-        with open(metadata_file, 'w') as f:
-            json.dump(combined_metadata, f, indent=2)
-        
-        # Clean up temporary file
-        temp_chunks_file.unlink()
-        
-        logger.info(f"Updated embeddings: {len(combined_embeddings)} total chunks")
+        self.full_rebuild()
     
     def full_rebuild(self):
         """Do a complete rebuild of all embeddings."""
@@ -240,7 +151,7 @@ class IncrementalEmbeddingsUpdater:
             output_dir=str(self.processed_dir),
             code_dir=str(self.project_dir),
         )
-        processor.process_documents()
+        processor.process_all_docs()
         
         generator = EmbeddingsGenerator(
             chunks_file=str(self.processed_dir / "processed_chunks.json"),

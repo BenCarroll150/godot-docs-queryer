@@ -179,7 +179,7 @@ class ConversationManager:
         tokens = self._count_tokens(content)
         self.messages.append(Message(role="user", content=content, tokens=tokens))
         self.total_tokens = sum(m.tokens for m in self.messages)
-        #self._trim_history()
+        self._trim_history()
     
     def add_assistant_message(self, content: str, thoughts: Optional[str] = None) -> None:
         """Add an assistant message to the conversation."""
@@ -188,27 +188,27 @@ class ConversationManager:
             tokens += self._count_tokens(thoughts)
         self.messages.append(Message(role="assistant", content=content, thoughts=thoughts, tokens=tokens))
         self.total_tokens = sum(m.tokens for m in self.messages)
-        #self._trim_history()
+        self._trim_history()
     
     def _trim_history(self) -> None:
         """Trim conversation history so total tokens + max_new_tokens <= max context length. Deletes oldest messages first"""
         # Always keep system prompt
         system_msg = self.messages[0]
-        messages_to_keep = [system_msg]
+        kept_newest: list[Message] = []
         
         available_tokens = self.config.max_context_length - self.config.max_new_tokens
         
-        current_tokens = 0
+        current_tokens = system_msg.tokens
         for msg in reversed(self.messages[1:]): # newest to oldest
             msg_tokens = msg.tokens
             if current_tokens + msg_tokens <= available_tokens:
-                messages_to_keep.append(msg)
+                kept_newest.append(msg)
                 current_tokens += msg_tokens
             else:
                 print(f"Message exceeded available tokens, dropping history")
                 break
         
-        self.messages = list(reversed(messages_to_keep))
+        self.messages = [system_msg, *reversed(kept_newest)]
         self.total_tokens = sum(m.tokens for m in self.messages)
     
     def get_messages(self) -> List[Dict[str, str]]:
@@ -303,14 +303,19 @@ class ConversationManager:
         # Add user message to history
         self.add_user_message(message)
         
+        rag_context = self.config.rag_contexts
+        
         # Check if we're within context limits
         total_tokens: int = self.total_tokens
         
         if total_tokens > self.config.max_context_length:
             print(f"Warning: Token count {total_tokens} exceeds max context length {self.config.max_context_length}!")
-            # History has already been trimmed by _trim_history, but we can reduce max_new_tokens if needed
-            if max_new_tokens is None:
-                max_new_tokens = min(self.config.max_new_tokens, self.config.max_context_length - self.total_tokens)
+        if max_new_tokens is None:
+            max_new_tokens = self.config.max_new_tokens
+        max_new_tokens = min(
+            max_new_tokens,
+            max(1, self.config.max_context_length - self.total_tokens),
+        )
         
         # Prepare payload for vLLM OpenAI-compatible API
         messages = self.get_messages()
@@ -326,15 +331,17 @@ class ConversationManager:
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        response = requests.post(
-            self.config.api_url,
-            headers=headers,
-            json=payload,
-            timeout=self.config.request_timeout_seconds,
-        )
-        response.raise_for_status()
-        
-        result = response.json()
+        try:
+            response = requests.post(
+                self.config.api_url,
+                headers=headers,
+                json=payload,
+                timeout=self.config.request_timeout_seconds,
+            )
+            response.raise_for_status()
+            result = response.json()
+        finally:
+            self.clear_rag_context()
         
         # Extract the assistant's response from the vLLM format
         raw_response = result["choices"][0]["message"]["content"]
@@ -344,14 +351,16 @@ class ConversationManager:
         
         # Add assistant's response to history (using cleaned response and thoughts)
         self.add_assistant_message(cleaned_response, thinking)
-        rag_context = self.config.rag_contexts
-        self.clear_rag_context()
+        usage = result.get("usage") or {}
+        completion_tokens = usage.get("completion_tokens")
+        if not isinstance(completion_tokens, int):
+            completion_tokens = self._count_tokens(cleaned_response)
         # Format the response to match the expected structure
         return {
             "response": cleaned_response,
             "raw_response": raw_response,
             "thoughts": thinking,
-            "tokens_generated": result["usage"]["completion_tokens"],
+            "tokens_generated": completion_tokens,
             "total_tokens": self.total_tokens,
             "context": rag_context
         }

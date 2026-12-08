@@ -13,7 +13,7 @@ The project provides a PyQt6 desktop GUI and a command-line interface. Generated
 - Interactive and single-query CLI modes
 - PyQt6 GUI with chat history, retrieval settings, and retrieved-context display
 - Conversation logging
-- Incremental updates for changed Godot project files
+- Safe rebuilds for changed Godot project files
 - Source references and optional model reasoning details
 
 ## Requirements
@@ -188,7 +188,7 @@ Force a full rebuild:
 python update_code_embeddings.py --project-dir "C:\path\to\your\godot-project" --force-rebuild
 ```
 
-The updater tracks `.gd`, `.cs`, `.tscn`, and `.tres` files by MD5 hash. It performs an incremental update for smaller changes and a full rebuild when more than 50 files have changed.
+The updater tracks `.gd`, `.cs`, `.tscn`, and `.tres` files by MD5 hash. It rebuilds the complete local index when changes are detected so chunk, embedding, and metadata indexes stay aligned.
 
 ## Project Layout
 

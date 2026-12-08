@@ -87,11 +87,11 @@ class GodotDocsProcessor:
                 elif element.name in ["p", "pre", "code"]:
                     text = element.get_text()
                     if text:
-                        current_chunk.append(text)
+                        current_chunk.append(self.clean_text(text))
             if current_chunk:
                 chunks.append({
                     "heading": self.clean_text(current_heading) if current_heading else "",
-                    "content": "\n".join(current_chunk),
+                    "content": "\n".join(self.clean_text(part) for part in current_chunk),
                     "source": f"godot-docs/{html_file.relative_to(self.docs_dir).as_posix()}",
                     "type": "documentation"
                 })

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from app_config import load_app_settings
-from conversation import ConversationConfig, ConversationManager
+from conversation import ConversationConfig, ConversationManager, RAGContext
 from embeddings_generator import EmbeddingsGenerator
 from retrieval_system import RetrievalSystem
 import setup_code_rag
@@ -163,6 +163,77 @@ class AppConfigTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "does not match"):
                 retriever.load_data()
+
+    def test_retrieval_rejects_embeddings_with_inconsistent_metadata_count(self):
+        settings = load_app_settings()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            embeddings_file = root / "chunk_embeddings.npz"
+            np.savez(
+                embeddings_file,
+                embeddings=np.array([[1.0, 0.0], [0.0, 1.0]]),
+                metadata=np.array(
+                    {
+                        "model_name": settings.embeddings.model,
+                        "max_chunk_length": settings.embeddings.max_chunk_length,
+                        "overlap_tokens": settings.embeddings.overlap_tokens,
+                    },
+                    dtype=object,
+                ),
+            )
+            metadata_file = root / "chunk_metadata.json"
+            metadata_file.write_text(json.dumps([{"content": "one"}]), encoding="utf-8")
+
+            retriever = RetrievalSystem.__new__(RetrievalSystem)
+            retriever.model_name = settings.embeddings.model
+            retriever.embeddings_file = embeddings_file
+            retriever.metadata_file = metadata_file
+
+            with self.assertRaisesRegex(ValueError, "inconsistent entry counts"):
+                retriever.load_data()
+
+    @patch("conversation.AutoTokenizer.from_pretrained")
+    def test_conversation_history_is_trimmed_to_context_limit(self, tokenizer_factory):
+        tokenizer = Mock()
+        tokenizer.encode.side_effect = lambda text: list(text)
+        tokenizer_factory.return_value = tokenizer
+        config = ConversationConfig(
+            name="test",
+            system_prompt="system",
+            max_history=100,
+            max_context_length=20,
+            max_new_tokens=5,
+        )
+
+        manager = ConversationManager(config=config)
+        manager.add_user_message("one")
+        manager.add_assistant_message("two")
+        manager.add_user_message("three")
+
+        self.assertEqual(manager.messages[0].role, "system")
+        self.assertLessEqual(manager.total_tokens, 15)
+
+    @patch("conversation.requests.post")
+    @patch("conversation.AutoTokenizer.from_pretrained")
+    def test_rag_context_is_cleared_after_api_error(
+        self,
+        tokenizer_factory,
+        post,
+    ):
+        tokenizer = Mock()
+        tokenizer.encode.side_effect = lambda text: list(text)
+        tokenizer_factory.return_value = tokenizer
+        post.side_effect = RuntimeError("server unavailable")
+        manager = ConversationManager()
+        manager.inject_rag_context(
+            [RAGContext(content="context", source="docs/test.html", score=0.9)]
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "server unavailable"):
+            manager.chat("Question")
+
+        self.assertIsNone(manager.config.rag_contexts)
+        self.assertNotIn("Context Information:", manager.messages[0].content)
 
     def test_setup_reembeds_when_only_embedding_settings_change(self):
         settings = load_app_settings()
