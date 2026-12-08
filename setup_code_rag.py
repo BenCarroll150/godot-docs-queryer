@@ -46,11 +46,26 @@ def analyze_project(project_dir: Path) -> dict:
         "total": len(gd_files) + len(cs_files) + len(scene_files)
     }
 
+def is_source_in_project(source: str, project_dir: Path) -> bool:
+    """Return whether a code chunk's source path belongs to the project."""
+    if not source:
+        return False
+    try:
+        Path(source).resolve().relative_to(project_dir.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
 def main():
     parser = argparse.ArgumentParser(description="Set up Godot code for RAG system")
     parser.add_argument("--project-dir", type=str, help="Path to your Godot project directory")
     parser.add_argument("--search-dir", type=str, default=".", help="Directory to search for Godot projects")
     parser.add_argument("--docs-only", action="store_true", help="Only process documentation (no code)")
+    parser.add_argument(
+        "--code-only",
+        action="store_true",
+        help="Update a project's code chunks without processing documentation",
+    )
     parser.add_argument("--force", action="store_true", help="Force reprocessing even if files exist")
     parser.add_argument(
         "--refresh-docs",
@@ -59,6 +74,8 @@ def main():
     )
     
     args = parser.parse_args()
+    if args.code_only and (args.docs_only or args.refresh_docs):
+        parser.error("--code-only cannot be combined with --docs-only or --refresh-docs")
     
     print("🎮 Godot Code RAG Setup")
     print("=" * 50)
@@ -121,6 +138,9 @@ def main():
         print(f"   📁 Total code files: {stats['total']}")
     
     if stats['total'] == 0 and not args.docs_only:
+        if args.code_only:
+            logger.error("No GDScript, C#, or scene files found to add.")
+            return 1
         print("⚠️  No code files found. Will process documentation only.")
         args.docs_only = True
     
@@ -130,17 +150,88 @@ def main():
     chunk_embeddings = processed_dir / "chunk_embeddings.npz"
     chunk_metadata = processed_dir / "chunk_metadata.json"
     index_config_file = processed_dir / "index_config.json"
+    embedding_config = {
+        "model": app_settings.embeddings.model,
+        "max_chunk_length": app_settings.embeddings.max_chunk_length,
+        "overlap_tokens": app_settings.embeddings.overlap_tokens,
+    }
+
+    if args.code_only:
+        if project_dir is None:
+            logger.error("--code-only requires a selected Godot project.")
+            return 1
+        if not processed_chunks.exists():
+            logger.error(
+                "No existing documentation index found. Run setup without --code-only first."
+            )
+            return 1
+        try:
+            existing_chunks = json.loads(processed_chunks.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            logger.error(f"Could not load the existing chunk index: {error}")
+            return 1
+        if not isinstance(existing_chunks, list) or not all(
+            isinstance(chunk, dict) for chunk in existing_chunks
+        ):
+            logger.error("The existing chunk index must contain a JSON array of chunk objects.")
+            return 1
+
+        try:
+            processor = GodotDocsProcessor(
+                output_dir=str(processed_dir),
+                code_dir=str(project_dir.resolve()),
+            )
+            new_code_chunks = processor.process_code_files()
+            retained_chunks = [
+                chunk
+                for chunk in existing_chunks
+                if not (
+                    str(chunk.get("type", "")).startswith("code_")
+                    and is_source_in_project(str(chunk.get("source", "")), project_dir)
+                )
+            ]
+            combined_chunks = retained_chunks + new_code_chunks
+            processed_chunks.write_text(
+                json.dumps(combined_chunks, indent=2),
+                encoding="utf-8",
+            )
+
+            generator = EmbeddingsGenerator(
+                chunks_file=str(processed_chunks),
+                output_dir=str(processed_dir),
+                model_name=app_settings.embeddings.model,
+                max_chunk_length=app_settings.embeddings.max_chunk_length,
+                overlap_tokens=app_settings.embeddings.overlap_tokens,
+            )
+            generator.generate_embeddings()
+        except Exception as error:
+            logger.error(f"Error during code-only indexing: {error}")
+            return 1
+
+        try:
+            indexed_config = json.loads(index_config_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            indexed_config = {}
+        if not isinstance(indexed_config, dict):
+            indexed_config = {}
+        indexed_config["embeddings"] = embedding_config
+        index_config_file.write_text(
+            json.dumps(indexed_config, indent=2),
+            encoding="utf-8",
+        )
+
+        print("\n✅ Project code indexed without processing documentation.")
+        print(f"   📂 Project analyzed: {project_dir}")
+        print(f"   📊 Code files processed: {stats['total']}")
+        return 0
+
     index_config = {
         "documentation": {
             "version": docs_config.version,
             "language": docs_config.language,
             "local_dir": str(docs_config.local_dir),
         },
-        "embeddings": {
-            "model": app_settings.embeddings.model,
-            "max_chunk_length": app_settings.embeddings.max_chunk_length,
-            "overlap_tokens": app_settings.embeddings.overlap_tokens,
-        },
+        "embeddings": embedding_config,
     }
     try:
         indexed_config = json.loads(index_config_file.read_text(encoding="utf-8"))

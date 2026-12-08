@@ -266,6 +266,100 @@ class AppConfigTests(unittest.TestCase):
         self.assertIsNone(manager.config.rag_contexts)
         self.assertNotIn("Context Information:", manager.messages[0].content)
 
+    def test_code_only_setup_preserves_docs_and_skips_docs_checks(self):
+        settings = load_app_settings()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            processed_dir = root / "processed"
+            processed_dir.mkdir()
+            project_dir = root / "project"
+            (project_dir / "scripts").mkdir(parents=True)
+            (project_dir / "project.godot").write_text("", encoding="utf-8")
+            (project_dir / "scripts" / "player.gd").write_text("extends Node", encoding="utf-8")
+
+            old_documentation_chunk = {
+                "type": "documentation",
+                "source": "godot-docs/classes/node.html",
+                "content": "Existing documentation",
+            }
+            old_project_chunk = {
+                "type": "code_gdscript",
+                "source": str(project_dir / "scripts" / "player.gd"),
+                "content": "Old project code",
+            }
+            other_project_chunk = {
+                "type": "code_gdscript",
+                "source": str(root / "other-project" / "main.gd"),
+                "content": "Other project code",
+            }
+            processed_chunks = processed_dir / "processed_chunks.json"
+            processed_chunks.write_text(
+                json.dumps(
+                    [old_documentation_chunk, old_project_chunk, other_project_chunk]
+                ),
+                encoding="utf-8",
+            )
+            previous_documentation_config = {
+                "version": "older",
+                "language": "en",
+                "local_dir": "old-docs",
+            }
+            (processed_dir / "index_config.json").write_text(
+                json.dumps(
+                    {
+                        "documentation": previous_documentation_config,
+                        "embeddings": {"model": "previous/model"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            test_settings = replace(
+                settings,
+                paths=replace(settings.paths, processed_docs=processed_dir),
+            )
+            new_project_chunk = {
+                "type": "code_gdscript",
+                "source": str(project_dir / "scripts" / "player.gd"),
+                "content": "Updated project code",
+            }
+
+            with (
+                patch("setup_code_rag.load_app_settings", return_value=test_settings),
+                patch("setup_code_rag.GodotDocsProcessor") as processor_factory,
+                patch("setup_code_rag.EmbeddingsGenerator") as generator_factory,
+                patch("setup_code_rag.resolve_docs_dir") as resolve_docs_dir,
+                patch(
+                    "sys.argv",
+                    [
+                        "setup_code_rag.py",
+                        "--project-dir",
+                        str(project_dir),
+                        "--code-only",
+                    ],
+                ),
+            ):
+                processor_factory.return_value.process_code_files.return_value = [
+                    new_project_chunk
+                ]
+                result = setup_code_rag.main()
+
+            self.assertEqual(result, 0)
+            processor_factory.return_value.process_code_files.assert_called_once()
+            processor_factory.return_value.process_all_docs.assert_not_called()
+            resolve_docs_dir.assert_not_called()
+            generator_factory.return_value.generate_embeddings.assert_called_once()
+
+            saved_chunks = json.loads(processed_chunks.read_text(encoding="utf-8"))
+            self.assertIn(old_documentation_chunk, saved_chunks)
+            self.assertIn(other_project_chunk, saved_chunks)
+            self.assertIn(new_project_chunk, saved_chunks)
+            self.assertNotIn(old_project_chunk, saved_chunks)
+            saved_config = json.loads(
+                (processed_dir / "index_config.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(saved_config["documentation"], previous_documentation_config)
+            self.assertEqual(saved_config["embeddings"]["model"], settings.embeddings.model)
+
     def test_setup_reembeds_when_only_embedding_settings_change(self):
         settings = load_app_settings()
         with tempfile.TemporaryDirectory() as temporary_directory:

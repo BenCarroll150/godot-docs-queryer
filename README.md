@@ -32,17 +32,10 @@ Clone or download this repository, open a terminal in the project directory, and
 
 ### Using uv
 
-```powershell
+```bash
 uv sync
 ```
 
-### Using pip
-
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -e .
-```
 
 The `en_core_web_sm` spaCy model is included as a direct URL dependency in `pyproject.toml`.
 
@@ -68,14 +61,14 @@ Paths in the configuration are relative to the configuration file. Restart the a
 
 To index the documentation only:
 
-```powershell
-python setup_code_rag.py --docs-only
+```bash
+uv run setup_code_rag.py --docs-only
 ```
 
 To download the configured version again and rebuild its index:
 
-```powershell
-python setup_code_rag.py --docs-only --refresh-docs
+```bash
+uv run setup_code_rag.py --docs-only --refresh-docs
 ```
 
 Change `godot_docs.version` in `godot_docs_queryer.toml` to index another released version. The version is also used in documentation source links. `--force` reprocesses the available local/cache files; `--refresh-docs` fetches the latest website content for the configured release first.
@@ -84,9 +77,17 @@ The setup script detects changes to the documentation release/language/local dir
 
 To add a Godot project to the same index:
 
-```powershell
-python setup_code_rag.py --project-dir "C:\path\to\your\godot-project"
+```bash
+uv run setup_code_rag.py --project-dir "C:\path\to\your\godot-project"
 ```
+
+To update only that project's code while retaining the existing documentation index:
+
+```bash
+uv run setup_code_rag.py --project-dir "C:\path\to\your\godot-project" --code-only
+```
+
+`--code-only` requires an existing `processed_chunks.json`, skips documentation processing and freshness checks, replaces previously indexed code chunks from that project, and rebuilds embeddings for the combined index. Run the normal setup first if no index exists.
 
 The setup script:
 
@@ -98,15 +99,15 @@ The setup script:
 
 You can also let the script search the current directory or a custom directory for `project.godot` files:
 
-```powershell
-python setup_code_rag.py
-python setup_code_rag.py --search-dir "C:\projects\Godot"
+```bash
+uv run setup_code_rag.py
+uv run setup_code_rag.py --search-dir "C:\projects\Godot"
 ```
 
 ## Run the Desktop GUI
 
-```powershell
-python gui.py
+```bash
+uv run gui.py
 ```
 
 The GUI includes:
@@ -127,32 +128,32 @@ The GUI includes:
 
 Start interactive mode:
 
-```powershell
-python main.py
+```bash
+uv run main.py
 ```
 
 Run one query:
 
-```powershell
-python main.py --query "How do I create a new scene?"
+```bash
+uv run main.py --query "How do I create a new scene?"
 ```
 
 Control retrieval:
 
-```powershell
-python main.py --query "How do I use signals?" --num-results 3 --threshold 0.7
+```bash
+uv run main.py --query "How do I use signals?" --num-results 3 --threshold 0.7
 ```
 
 Enable console and detailed logging output:
 
-```powershell
-python main.py --query "What is a Node?" --verbose
+```bash
+uv run main.py --query "What is a Node?" --verbose
 ```
 
 Specify a custom log file:
 
-```powershell
-python main.py --interactive --log-file "logs/custom.log"
+```bash
+uv run main.py --interactive --log-file "logs/custom.log"
 ```
 
 CLI options:
@@ -172,20 +173,20 @@ Interactive commands are `help`, `clear`, `verbose`, `exit`, and `quit`.
 
 After changing files in an indexed Godot project, use the incremental updater:
 
-```powershell
-python update_code_embeddings.py --project-dir "C:\path\to\your\godot-project"
+```bash
+uv run update_code_embeddings.py --project-dir "C:\path\to\your\godot-project"
 ```
 
 Check for changes without updating:
 
-```powershell
-python update_code_embeddings.py --project-dir "C:\path\to\your\godot-project" --check-only
+```bash
+uv run update_code_embeddings.py --project-dir "C:\path\to\your\godot-project" --check-only
 ```
 
 Force a full rebuild:
 
-```powershell
-python update_code_embeddings.py --project-dir "C:\path\to\your\godot-project" --force-rebuild
+```bash
+uv run update_code_embeddings.py --project-dir "C:\path\to\your\godot-project" --force-rebuild
 ```
 
 The updater tracks `.gd`, `.cs`, `.tscn`, and `.tres` files by MD5 hash. It rebuilds the complete local index when changes are detected so chunk, embedding, and metadata indexes stay aligned.
@@ -237,8 +238,8 @@ Edit `godot_docs_queryer.toml` to change the chat endpoint/model, system prompt,
 
 Run:
 
-```powershell
-python setup_code_rag.py --docs-only
+```bash
+uv run setup_code_rag.py --docs-only
 ```
 
 This recreates the processed documentation chunks and embeddings.
@@ -263,6 +264,6 @@ Run the incremental updater with `--check-only` to inspect detected changes, the
 
 Run the included context-injection test:
 
-```powershell
-python test_context_injection.py
+```bash
+uv run test_context_injection.py
 ```
