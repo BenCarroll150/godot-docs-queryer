@@ -64,73 +64,45 @@ class EmbeddingsGenerator:
         )
         return len(encoding["input_ids"])
 
-    def prepare_text_for_embedding(self, chunk: Dict) -> List[str]:
+    def prepare_text_for_embedding(self, chunk: Dict) -> List[Tuple[str, List[int]]]:
         """
-        Prepare the chunk text for embedding by combining heading and content.
+        Prepare passage text and token IDs, splitting on token boundaries when needed.
         Args:
             chunk: Dictionary containing the chunk data
         Returns:
-            List of text chunks ready for embedding
+            Passage text and model-ready token IDs for each chunk
         """
         heading = chunk.get('heading', '')
         content = chunk.get('content', '')
         base_text = f"{heading}\n\n{content}" if heading else content
-        # Right, I'm doing this myself. 
+        prefix_ids = self.tokenizer("passage: ", add_special_tokens=False)["input_ids"]
+        content_ids = self.tokenizer(base_text, add_special_tokens=False)["input_ids"]
+        special_tokens = self.tokenizer.num_special_tokens_to_add(pair=False)
+        content_limit = self.target_chunk_length - len(prefix_ids) - special_tokens
+        if content_limit < 1:
+            raise ValueError(
+                "The configured chunk limit is too small for the E5 passage prefix "
+                "and tokenizer special tokens."
+            )
 
-        if self.tokenize_length_for_e5(base_text) < self.target_chunk_length:
-            return [f"passage: {base_text}"]
+        overlap = min(self.overlap_tokens, content_limit - 1)
+        prepared_chunks: List[Tuple[str, List[int]]] = []
+        start = 0
 
-        tokens_per_word = 1.5
-        target_words = max(1, int(self.target_chunk_length / tokens_per_word))
-        configured_overlap_words = int(self.overlap_tokens / tokens_per_word)
-        
-        # Split the base text into ~500 token chunks
-        split_text: List[str] = []
-        words = base_text.split()
-        # Get target_words chunks from i to i + target_words
-        i = 0
-        trial_text = ""
-        while i < len(words):
-            overlap_words = min(configured_overlap_words, target_words - 1)
+        while start < len(content_ids) or not prepared_chunks:
+            end = min(start + content_limit, len(content_ids))
+            chunk_ids = content_ids[start:end]
+            input_ids = self.tokenizer.build_inputs_with_special_tokens(
+                prefix_ids + chunk_ids
+            )
+            text = self.tokenizer.decode(chunk_ids, skip_special_tokens=True)
+            prepared_chunks.append((f"passage: {text}", input_ids))
 
-            # Check if we're at the end of the text
-            if i + target_words + overlap_words > len(words):
-                trial_text = ' '.join(words[i:])
-                if self.tokenize_length_for_e5(trial_text) > self.target_chunk_length:
-                    if target_words == 1:
-                        raise ValueError(
-                            "Unable to fit a documentation word within the configured "
-                            f"{self.target_chunk_length}-token chunk limit."
-                        )
-                    target_words = max(1, target_words - 10)
-                    continue
-                split_text.append(trial_text)
+            if end == len(content_ids):
                 break
-            # Check if our estimated word count is too long
-            trial_text = ' '.join(words[i:i + target_words])
-            if self.tokenize_length_for_e5(trial_text) > self.target_chunk_length:
-                if target_words == 1:
-                    raise ValueError(
-                        "Unable to fit a documentation word within the configured "
-                        f"{self.target_chunk_length}-token chunk limit."
-                    )
-                target_words = max(1, target_words - 10)
-                continue
-            # If the current chunk is not too long, we can add it to the split_text
-            split_text.append(trial_text)
-            i += target_words - overlap_words
-        
-        to_remove = []
-        for text in split_text:
-            if self.tokenize_length_for_e5(text) > self.target_chunk_length:
-                logger.warning(f"Chunk exceeds max length: {self.tokenize_length_for_e5(text)} tokens, and will be removed.")
-                logger.warning(text)
-                to_remove.append(text)
-        
-        for text in to_remove:
-            split_text.remove(text)
-        
-        return [f"passage: {text}" for text in split_text]
+            start = end - overlap
+
+        return prepared_chunks
 
     
     def generate_embeddings(self) -> None:
@@ -142,28 +114,23 @@ class EmbeddingsGenerator:
             logger.warning("No chunks found to process.")
             return
 
-        all_texts = []
+        all_input_ids = []
         chunk_mapping = []  # Maps each text chunk to its original chunk index
         embedded_chunks = []  # Store the actual text chunks that were embedded
         
         # Process chunks and prepare texts
         for i, chunk in enumerate(tqdm(chunks, desc="Processing chunks")):
-            text_chunks = self.prepare_text_for_embedding(chunk)
+            prepared_chunks = self.prepare_text_for_embedding(chunk)
             
-            if not text_chunks:
+            if not prepared_chunks:
                 logger.warning(f"Chunk {i} is empty")
                 continue
                 
-            for text_chunk in text_chunks:
-                if self.tokenize_length_for_e5(text_chunk, prefix=False) > self.target_chunk_length:
-                    logger.warning(f"Chunk exceeds max length: {self.tokenize_length_for_e5(text_chunk, prefix=False)} tokens.")
-                    logger.warning(text_chunk)
-                    continue
-            all_texts.extend(text_chunks)
-            chunk_mapping.extend([i] * len(text_chunks))
+            all_input_ids.extend(input_ids for _, input_ids in prepared_chunks)
+            chunk_mapping.extend([i] * len(prepared_chunks))
             
             # Store the embedded chunks with their metadata
-            for text_chunk in text_chunks:
+            for text_chunk, _ in prepared_chunks:
                 # Remove the "passage: " prefix for storage
                 clean_text = text_chunk.replace("passage: ", "", 1) if text_chunk.startswith("passage: ") else text_chunk
                 embedded_chunks.append({
@@ -179,26 +146,19 @@ class EmbeddingsGenerator:
         batch_size = 32  # Adjust based on your available memory
         
         with torch.no_grad():  # Disable gradient calculation
-            for i in tqdm(range(0, len(all_texts), batch_size), desc="Generating embeddings"):
-                batch_texts = all_texts[i:i + batch_size]
+            for i in tqdm(range(0, len(all_input_ids), batch_size), desc="Generating embeddings"):
+                batch_input_ids = all_input_ids[i:i + batch_size]
                 
                 # Tokenize and prepare batch
-                batch_dict = self.tokenizer(
-                    batch_texts,
+                batch_dict = self.tokenizer.pad(
+                    {"input_ids": batch_input_ids},
                     padding=True,
-                    truncation=True,
-                    max_length=self.max_chunk_length,
                     return_tensors="pt"
                 )
                 
                 # Move to GPU if available
                 if torch.cuda.is_available():
                     batch_dict = {k: v.to('cuda') for k, v in batch_dict.items()}
-                
-                # Check for truncation
-                for j, input_ids in enumerate(batch_dict['input_ids']):
-                    if len(input_ids) == self.max_chunk_length and input_ids[-1] != self.tokenizer.pad_token_id:
-                        logger.warning(f"Batch {i//batch_size + 1}, item {j}: Sequence was truncated from {len(input_ids)} to {self.max_chunk_length} tokens")
                 
                 # Generate embeddings
                 outputs = self.model(**batch_dict)

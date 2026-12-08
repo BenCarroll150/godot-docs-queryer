@@ -120,23 +120,54 @@ class AppConfigTests(unittest.TestCase):
         self.assertEqual(generator.max_chunk_length, settings.embeddings.max_chunk_length)
         self.assertEqual(generator.overlap_tokens, settings.embeddings.overlap_tokens)
 
-    def test_embedding_chunk_overlap_uses_configured_token_overlap(self):
-        class WordTokenizer:
-            def __call__(self, text, **kwargs):
-                return {"input_ids": text.split()}
+    def test_embedding_chunker_splits_long_words_at_token_boundaries(self):
+        class CharacterTokenizer:
+            def __call__(self, text, add_special_tokens=True):
+                if text == "passage: ":
+                    input_ids = [1]
+                elif text.startswith("passage: "):
+                    input_ids = [1] + [ord(character) + 10 for character in text[9:]]
+                else:
+                    input_ids = [ord(character) + 10 for character in text]
+                if add_special_tokens:
+                    input_ids = self.build_inputs_with_special_tokens(input_ids)
+                return {"input_ids": input_ids}
+
+            def num_special_tokens_to_add(self, pair=False):
+                return 2
+
+            def build_inputs_with_special_tokens(self, token_ids):
+                return [101, *token_ids, 102]
+
+            def decode(self, token_ids, skip_special_tokens=True):
+                return "".join(chr(token_id - 10) for token_id in token_ids)
 
         generator = EmbeddingsGenerator.__new__(EmbeddingsGenerator)
-        generator.target_chunk_length = 10
-        generator.overlap_tokens = 3
-        generator.tokenizer = WordTokenizer()
-        content = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+        generator.target_chunk_length = 8
+        generator.overlap_tokens = 2
+        generator.tokenizer = CharacterTokenizer()
+        content = "abcdefghijklmn"
 
-        chunks = generator.prepare_text_for_embedding(
+        prepared_chunks = generator.prepare_text_for_embedding(
             {"heading": "", "content": content}
         )
 
-        self.assertEqual(len(chunks), 3)
-        self.assertEqual(chunks[0].split()[-2:], chunks[1].split()[1:3])
+        self.assertEqual(
+            [text for text, _ in prepared_chunks],
+            [
+                "passage: abcde",
+                "passage: defgh",
+                "passage: ghijk",
+                "passage: jklmn",
+            ],
+        )
+        self.assertTrue(
+            all(len(input_ids) <= generator.target_chunk_length for _, input_ids in prepared_chunks)
+        )
+        self.assertEqual(
+            prepared_chunks[0][1][-3:-1],
+            prepared_chunks[1][1][2:4],
+        )
 
     def test_retrieval_rejects_an_index_built_with_a_different_embedding_model(self):
         settings = load_app_settings()
