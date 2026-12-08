@@ -2,7 +2,7 @@
 
 This guide explains how to add your Godot project code to the documentation query system, allowing you to ask questions about both the Godot documentation AND your own code.
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Option 1: Automatic Project Detection
 Run the setup script and let it find your Godot projects:
@@ -30,12 +30,12 @@ To search for projects in a specific directory:
 python setup_code_rag.py --search-dir "C:\Projects\Godot"
 ```
 
-## 🎯 Balanced Results: Docs vs Code
+## Balanced Results: Docs vs Code
 
 **Good news!** The system now intelligently balances results between documentation and your code:
 
 ### **New Source Balance Options in GUI:**
-- **Balanced (60% docs, 40% code)** - ✅ **Recommended default**
+- **Balanced (60% docs, 40% code)** - **Recommended default**
 - **All sources (by relevance)** - Pure similarity-based ranking
 - **Documentation only** - Only Godot documentation
 - **Code only** - Only your project code
@@ -46,7 +46,7 @@ When you ask "How do I implement player movement?", you get:
 - **2 code chunks** showing how YOU implemented it
 - **Perfect learning opportunity** - see official docs + your own patterns
 
-## ⚡ Incremental Updates: No More Full Rebuilds!
+## Incremental Updates: No More Full Rebuilds!
 
 ### **The Problem:** 
 Previously, every code change required regenerating ALL embeddings (slow and annoying).
@@ -73,7 +73,7 @@ python update_code_embeddings.py --project-dir "path/to/project"
 | **Major refactoring** | `python update_code_embeddings.py --project-dir "path/to/project" --force-rebuild` | ~5 minutes |
 | **First time setup** | `python setup_code_rag.py` | ~5 minutes |
 
-## 🔄 Recommended Workflow
+## Recommended Workflow
 
 ### **Initial Setup (Once):**
 1. Run `python setup_code_rag.py`
@@ -91,7 +91,7 @@ python update_code_embeddings.py --project-dir "path/to/project"
 - If >50 files changed, it automatically does a full rebuild
 - Generally, just run the incremental update and let it decide
 
-## 📁 What Gets Processed
+## What Gets Processed
 
 ### **Code Files:**
 - **GDScript files** (`.gd`) - Functions, classes, variables, signals
@@ -105,7 +105,7 @@ python update_code_embeddings.py --project-dir "path/to/project"
 - **Metadata tracking** - Tracks file paths and code structure
 - **Duplicate detection** - Avoids processing the same content twice
 
-## 🛠 Advanced Usage
+## Advanced Usage
 
 ### **File Watching (Optional):**
 Set up automatic updates when files change:
@@ -141,7 +141,7 @@ Add a build task or script to your IDE that runs the incremental update:
 }
 ```
 
-## 🎪 Example Queries That Work Great
+## Example Queries That Work Great
 
 ### **Mixed Documentation + Code Questions:**
 - "How should I implement player movement vs how I currently do it?"
@@ -158,7 +158,7 @@ Add a build task or script to your IDE that runs the incremental update:
 - "What's the difference between _process and _physics_process?"
 - "How do I implement save/load systems?"
 
-## 🔧 Troubleshooting
+## Troubleshooting
 
 ### **"No Code Results Found":**
 - Check that your project path is correct
@@ -177,7 +177,7 @@ Add a build task or script to your IDE that runs the incremental update:
 - Use incremental updates instead of full rebuilds
 - Consider excluding large auto-generated files
 
-## 📈 Performance Tips
+## Performance Tips
 
 ### **Faster Updates:**
 - Use incremental updates for daily development
@@ -196,4 +196,4 @@ Add a build task or script to your IDE that runs the incremental update:
 
 ---
 
-**Happy coding!** 🎮 Your AI assistant now knows both Godot's capabilities AND your specific implementation patterns. 
+**Happy coding!** Your AI assistant now knows both Godot's capabilities AND your specific implementation patterns.

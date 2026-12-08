@@ -502,7 +502,7 @@ class MainWindow(QMainWindow):
                 
                 # Determine if this is code or documentation and style accordingly
                 is_code = ctx.source.endswith(('.gd', '.cs', '.tscn'))
-                source_type = "📁 Code" if is_code else "📖 Docs"
+                source_type = "Code" if is_code else "Docs"
                 
                 if file_path.startswith("godot-docs"):
                     relative_path = file_path.replace("\\", "/").removeprefix("godot-docs/")

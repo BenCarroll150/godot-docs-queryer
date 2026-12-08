@@ -1047,16 +1047,16 @@ I need to make sure the answer is clear and references the context where possibl
 Create a new empty scene, add a root Node and add a script to it.
 Then add an HTTPRequest node as a child.
 From godot-docs\classes\class_editorselection.html - Method Descriptions (relevance: 0.86):
-void add_node(node: Node) 🔗
+void add_node(node: Node)
 Adds a node to the selection.
 Note: The newly selected node will not be automatically edited in the inspector. If you want to edit a node, use EditorInterface.edit_node().
-void clear() 🔗
+void clear()
 Clear the selection.
-Array[Node] get_selected_nodes() 🔗
+Array[Node] get_selected_nodes()
 Returns the list of selected nodes.
-Array[Node] get_transformable_selected_nodes() 🔗
+Array[Node] get_transformable_selected_nodes()
 Returns the list of selected nodes, optimized for transform operations (i.e. moving them, rotating, etc.). This list can be used to avoid situations where a node is selected and is also a child/grandchild.
-void remove_node(node: Node) 🔗
+void remove_node(node: Node)
 Removes a node from the selection.
 © Copyright 2014-present Juan Linietsky, Ariel Manzur and the Godot community (CC BY 3.0).
 From godot-docs\getting_started\step_by_step\nodes_and_scenes.html - Creating your first scene (relevance: 0.86):

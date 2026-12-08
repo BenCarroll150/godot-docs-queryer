@@ -77,7 +77,7 @@ def main():
     if args.code_only and (args.docs_only or args.refresh_docs):
         parser.error("--code-only cannot be combined with --docs-only or --refresh-docs")
     
-    print("🎮 Godot Code RAG Setup")
+    print("Godot Code RAG Setup")
     print("=" * 50)
     
     app_settings = load_app_settings()
@@ -97,19 +97,19 @@ def main():
             return 1
     else:
         # Search for Godot projects
-        print("🔍 Searching for Godot projects...")
+        print("Searching for Godot projects...")
         projects = find_godot_projects(args.search_dir)
         
         if not projects:
-            print("❌ No Godot projects found.")
+            print("No Godot projects found.")
             print("   Please specify --project-dir or run from a directory containing Godot projects.")
             return 1
         
         if len(projects) == 1:
             project_dir = projects[0]
-            print(f"✅ Found Godot project: {project_dir}")
+            print(f"Found Godot project: {project_dir}")
         else:
-            print(f"📂 Found {len(projects)} Godot projects:")
+            print(f"Found {len(projects)} Godot projects:")
             for i, proj in enumerate(projects, 1):
                 stats = analyze_project(proj)
                 print(f"   {i}. {proj} ({stats['total']} files: {stats['gdscript']} .gd, {stats['csharp']} .cs, {stats['scenes']} .tscn)")
@@ -130,18 +130,18 @@ def main():
     # Analyze the selected project
     stats = {"gdscript": 0, "csharp": 0, "scenes": 0, "total": 0}
     if project_dir:
-        print(f"\n📊 Analyzing project: {project_dir}")
+        print(f"\nAnalyzing project: {project_dir}")
         stats = analyze_project(project_dir)
-        print(f"   📝 GDScript files: {stats['gdscript']}")
-        print(f"   🔷 C# files: {stats['csharp']}")
-        print(f"   🎬 Scene files: {stats['scenes']}")
-        print(f"   📁 Total code files: {stats['total']}")
+        print(f"   GDScript files: {stats['gdscript']}")
+        print(f"   C# files: {stats['csharp']}")
+        print(f"   Scene files: {stats['scenes']}")
+        print(f"   Total code files: {stats['total']}")
     
     if stats['total'] == 0 and not args.docs_only:
         if args.code_only:
             logger.error("No GDScript, C#, or scene files found to add.")
             return 1
-        print("⚠️  No code files found. Will process documentation only.")
+        print("No code files found. Will process documentation only.")
         args.docs_only = True
     
     # Check existing files
@@ -220,9 +220,9 @@ def main():
             encoding="utf-8",
         )
 
-        print("\n✅ Project code indexed without processing documentation.")
-        print(f"   📂 Project analyzed: {project_dir}")
-        print(f"   📊 Code files processed: {stats['total']}")
+        print("\nProject code indexed without processing documentation.")
+        print(f"   Project analyzed: {project_dir}")
+        print(f"   Code files processed: {stats['total']}")
         return 0
 
     index_config = {
@@ -260,12 +260,12 @@ def main():
     )
     
     if not needs_processing and not needs_embeddings:
-        print("\n✅ All files are up to date. Use --force to reprocess.")
+        print("\nAll files are up to date. Use --force to reprocess.")
         return 0
     
     # Process documents and code
     if needs_processing:
-        print(f"\n🔄 Processing {'documentation only' if args.docs_only else 'documentation and code'}...")
+        print(f"\nProcessing {'documentation only' if args.docs_only else 'documentation and code'}...")
         
         try:
             docs_dir = resolve_docs_dir(docs_config, refresh=args.refresh_docs)
@@ -282,7 +282,7 @@ def main():
                 )
             
             processor.process_all_docs()
-            print("✅ Document processing completed!")
+            print("Document processing completed!")
             
         except Exception as e:
             logger.error(f"Error during document processing: {e}")
@@ -290,7 +290,7 @@ def main():
     
     # Generate embeddings
     if needs_embeddings:
-        print("\n🧠 Generating embeddings...")
+        print("\nGenerating embeddings...")
         
         try:
             generator = EmbeddingsGenerator(
@@ -301,7 +301,7 @@ def main():
                 overlap_tokens=app_settings.embeddings.overlap_tokens,
             )
             generator.generate_embeddings()
-            print("✅ Embedding generation completed!")
+            print("Embedding generation completed!")
             
         except Exception as e:
             logger.error(f"Error during embedding generation: {e}")
@@ -311,13 +311,13 @@ def main():
         processed_dir.mkdir(parents=True, exist_ok=True)
         index_config_file.write_text(json.dumps(index_config, indent=2), encoding="utf-8")
     
-    print(f"\n🎉 Setup complete!")
+    print("\nSetup complete!")
     if project_dir:
-        print(f"   📂 Project analyzed: {project_dir}")
-    print(f"   📊 Code files processed: {stats['total']}")
-    print(f"   🤖 Ready for RAG queries!")
-    print(f"\n💡 You can now run your GUI and ask questions about:")
-    print(f"   • Godot documentation")
+        print(f"   Project analyzed: {project_dir}")
+    print(f"   Code files processed: {stats['total']}")
+    print("   Ready for RAG queries!")
+    print("\nYou can now run your GUI and ask questions about:")
+    print("   • Godot documentation")
     if not args.docs_only:
         print(f"   • Your project's code structure")
         print(f"   • Specific functions and classes")
