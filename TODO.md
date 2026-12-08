@@ -1,5 +1,7 @@
 # GDScript Documentation RAG System Implementation
 
+Last reviewed: 2026-12-08
+
 ## 1. Documentation Processing
 - [x] Download and extract Godot documentation
 - [x] Create a document processing pipeline to:
@@ -28,7 +30,7 @@
 - [x] Implement relevance scoring
   - [x] Add cosine similarity scoring
   - [ ] Implement hybrid search (semantic + keyword)
-  - [ ] Add result filtering
+  - [x] Add result filtering
 - [x] Add context window management
   - [x] Implement chunk mapping
   - [x] Handle duplicate chunks
@@ -50,7 +52,7 @@
   - [x] Handle multiple sources
 
 ## 5. Testing and Optimization
-- [x] Create test suite for retrieval accuracy
+- [ ] Create test suite for retrieval accuracy
   - [x] Add unit tests
   - [x] Create integration tests
   - [ ] Implement performance benchmarks
@@ -69,29 +71,29 @@
 
 ## 6. User Interface
 - [x] Create simple CLI interface
-- [x] Add command-line arguments for:
+- [ ] Add command-line arguments for:
   - [x] Query mode
   - [ ] Context depth
-  - [ ] Number of retrieved documents
-  - [ ] Response formatting
+  - [x] Number of retrieved documents
+  - [x] Response formatting
 - [ ] Add interactive mode features
   - [ ] Implement command history
   - [ ] Add tab completion
   - [x] Create help system
 
 ## 7. Documentation and Deployment
-- [ ] Write setup instructions
-  - [ ] Add installation guide
-  - [ ] Document dependencies
-  - [ ] Create quick start guide
-- [ ] Document API usage
-  - [ ] Add API reference
-  - [ ] Create usage examples
-  - [ ] Document configuration options
-- [ ] Create example queries
-  - [ ] Add common use cases
-  - [ ] Create tutorial queries
-  - [ ] Document best practices
+- [x] Write setup instructions
+  - [x] Add installation guide
+  - [x] Document dependencies
+  - [x] Create quick start guide
+- [x] Document API usage
+  - [x] Add API reference
+  - [x] Create usage examples
+  - [x] Document configuration options
+- [x] Create example queries
+  - [x] Add common use cases
+  - [x] Create tutorial queries
+  - [x] Document best practices
 - [x] Add error handling and logging
   - [x] Implement error recovery
   - [x] Add detailed logging
@@ -99,13 +101,33 @@
 
 ## 8. New Features and Improvements
 - [ ] Implement query expansion using LLM
-- [ ] Add support for code snippet highlighting in responses
-- [ ] Implement caching for frequently accessed documents
-- [ ] Add support for multiple documentation versions
+- [x] Add support for code snippet highlighting in responses
+- [x] Implement caching for downloaded documentation
+- [x] Add support for multiple documentation versions
 - [ ] Implement feedback mechanism for response quality
-- [ ] Add support for custom documentation sources
-- [ ] Implement batch processing for large documentation sets
-- [ ] Add support for different embedding models
+- [x] Add support for custom documentation sources
+- [x] Implement batch processing for large documentation sets
+- [x] Add support for different embedding models
+
+## 9. Recently Completed
+- [x] Add an interactive PyQt6 desktop GUI
+- [x] Support indexing GDScript, C#, scene, and resource project files
+- [x] Add documentation, code, and balanced source retrieval modes
+- [x] Add incremental project-code index updates
+- [x] Add TOML-based application configuration with validation
+- [x] Support configurable documentation language, release, and cache directories
+- [x] Rebuild indexes when documentation or embedding settings change
+- [x] Add CLI and GUI source citations and retrieved-context displays
+- [x] Add source filtering, retrieval thresholds, and source balancing
+
+## Current Priorities
+1. Add retrieval performance benchmarks and baseline reports.
+2. Measure retrieval latency, memory usage, and CPU/GPU utilization.
+3. Benchmark chunk sizes and overlap values, then document the optimal defaults.
+4. Implement optional hybrid semantic/keyword ranking.
+5. Implement query expansion and conversational query rewriting.
+6. Add command history and tab completion to the CLI interactive mode.
+7. Add a response-quality feedback mechanism.
 
 # Notes
 Regarding e5-base-v2
